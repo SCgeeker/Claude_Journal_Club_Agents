@@ -96,7 +96,7 @@ PDF 抽取依頁面幾何判斷版面：支援單欄、雙欄、三欄，標題�
 
 設定：Zotero 設定 → 進階 → 勾選「允許此電腦上的其他應用程式與 Zotero 通訊」。寫入筆記需金鑰：Zotero 10+ 執行 `uv run zotero-lit auth`，舊版填 `ZOTERO_API_KEY` + `ZOTERO_LIBRARY_ID`（見 `.env.example`）。citekey 依序取 Zotero 原生欄位 → Extra 的 `Citation Key:` → Better BibTeX → `Author-Year`。卡片與索引模板在 `templates/markdown/zotero_annotation_*.jinja2`，可依 vault 格式改寫。
 
-**vault profile**：`--profile act` 依 `config/vault_profiles.yaml` 把卡片寫進 ProgramVerse 的 ACT 結構（路徑由 `.env` 的 `PROGRAMVERSE_DIR` 決定）：主筆記 `{citekey}/{citekey}.md` 帶 `concept/anno`、`conn`、`geared`、`card_count`，卡片在 `cards/`，frontmatter 的 `summary` 為逐字引文。重跑只更新主筆記標記區內的卡片清單與 `card_count`，你填的欄位與內文不動。另有 `ideaverse` profile（落在 `+/` 暫存區）。
+**vault profile**：`--profile act` 依 `config/vault_profiles.yaml` 把卡片寫進 ProgramVerse 的 ACT 結構（路徑由 `.env` 的 `PROGRAMVERSE_DIR` 決定）：主筆記 `{citekey}/{citekey}.md` 帶 `concept/anno`、`conn`、`geared`、`card_count`，卡片為 `cards/{citekey}-NNN.md`，frontmatter 的 `description` 為逐字引文、`zotero_annotation` 對應 Zotero 標注。重跑只更新主筆記標記區內的卡片清單與 `card_count`，新畫線接在最大編號之後、既有卡片不重新編號，你填的欄位與內文不動。主筆記已存在但不是本工具建立的（沒有標記）時，不寫入任何檔案並回報錯誤。另有 `ideaverse` profile（落在 `+/` 暫存區）。
 
 **在 Zotero 右鍵執行**：`--json` 讓 stdout 只輸出一行結果 JSON（`slides`、`zotero-lit highlights`、`zotero-lit cards` 皆可），給 Actions & Tags 外掛的腳本使用。腳本與安裝步驟見 [`scripts/zotero-actions/`](scripts/zotero-actions/README.md)。
 

@@ -16,8 +16,10 @@ ACT 結構（`ACT/0️⃣Annotation/{citekey}/{citekey}.md` + `cards/`，主筆�
    初始 frontmatter。內建 `default`（現行行為不變）、`act`、`ideaverse`。`zotero-lit cards --profile`、
    MCP `zotero_annotation_cards(profile=)`。
 2. **主筆記合併**：重跑時只更新標記區內的卡片清單與 `card_count`、`updated`，人寫的欄位與內文不動。
-3. **卡片模板（act）**：frontmatter 加 `summary`（等於引文）；區段為引文、來源脈絡、個人筆記、連結網絡、待解問題。
-   不產生任何 LLM 內容。
+   主筆記已存在但沒有標記（其他流程匯入的論文）時，不寫入任何檔案並回報錯誤。
+3. **卡片格式（act）**：檔名 `{citekey}-NNN.md`，以 frontmatter 的 `zotero_annotation` 對應標注，重跑不重新編號；
+   `description` 為逐字引文；區段依序為說明（留空）、連結網絡、來源脈絡、個人筆記、待解問題。不產生任何 LLM 內容。
+   依據：ProgramVerse `.claude/rules/annotation-notes.md` 與 116 篇、3,331 張既有卡片（PR #7 本機檢查）。
 4. **機器可讀結果**：`zotero-lit cards`、`zotero-lit highlights`、`slides` 加 `--json`：進度改寫 stderr，
    stdout 最後一行為結果 JSON（`ok`、`action`、計數、路徑、`warnings`；失敗時 `error`、`hint`）。
    結束碼 0 成功、1 錯誤、2 參數錯誤。`cards` 接受多個 ITEM。
@@ -32,4 +34,4 @@ ACT 結構（`ACT/0️⃣Annotation/{citekey}/{citekey}.md` + `cards/`，主筆�
   `scripts/zotero-actions/`
 - 相容：未指定 `--profile` 時輸出與現行完全相同；不加 `--json` 時 CLI 輸出不變。
 - 不含：薄外掛、候選轉原生畫線、`closeTab` 自動觸發。
-- 風險：ProgramVerse 的實際結構以 ACT_base 為範本推定，需筆電實測確認（tasks 的 T10）。
+- 風險：ProgramVerse 的格式由本機檢查比對確認；`access` 欄位的內容待維護者確認，目前留空。

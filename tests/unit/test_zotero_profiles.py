@@ -7,7 +7,7 @@ import pytest
 import yaml
 
 import claude_lit.api.zotero as zmod
-from claude_lit.api.errors import ConfigError
+from claude_lit.api.errors import ConfigError, ZoteroError
 from claude_lit.api.models import ZoteroCardsRequest
 from claude_lit.api.vault_profiles import available_profiles, expand_vars, get_profile
 
@@ -71,78 +71,146 @@ class TestProfileLoading:
         assert all(Path(f).parent == (tmp_path / "out" / KEY / "c").resolve() for f in res.card_files)
 
 
+CARD1 = f"{KEY}-001.md"   # ANN00001（p. 577，閱讀順序第一）
+CARD2 = f"{KEY}-002.md"   # ANN00002
+
+
+def _new_ann(key, text="New line.", color="#ffd400", sort="00020|000100|00050", ann_type="highlight"):
+    return {
+        "key": key, "itemType": "annotation", "parentItem": "PDF00001",
+        "annotationType": ann_type, "annotationText": text, "annotationComment": "",
+        "annotationColor": color, "annotationPageLabel": "600",
+        "annotationSortIndex": sort, "tags": [],
+    }
+
+
+@pytest.fixture
+def extra_anns():
+    """暫時在 Zotero 假資料加入標注，測試結束還原。"""
+    added = []
+
+    def add(*anns):
+        ANNS.extend(anns)
+        added.extend(anns)
+
+    yield add
+    for a in added:
+        ANNS.remove(a)
+
+
 class TestActLayout:
-    def test_paths_and_glob(self, client, tmp_path):
+    def test_paths_numbered_names_and_glob(self, client, tmp_path):
         base = tmp_path / "0️⃣Annotation"
         res = _act(client, base)
         folder = base / KEY
         assert Path(res.index_file) == (folder / f"{KEY}.md").resolve()
-        assert sorted(p.name for p in (folder / "cards").glob(f"{KEY}-*.md")) == [
-            f"{KEY}-ANN00001.md", f"{KEY}-ANN00002.md"]
+        assert sorted(p.name for p in (folder / "cards").glob(f"{KEY}-*.md")) == [CARD1, CARD2]
+        assert _fm(folder / "cards" / CARD1)["zotero_annotation"] == "ANN00001"
+        assert _fm(folder / "cards" / CARD2)["zotero_annotation"] == "ANN00002"
         assert res.profile == "act" and res.created == 2
 
-    def test_main_note_frontmatter_and_list(self, client, tmp_path):
+    def test_main_note_frontmatter_and_sections(self, client, tmp_path):
         res = _act(client, tmp_path)
         main = Path(res.index_file)
         fm = _fm(main)
-        assert fm["tags"] == "concept/anno" and fm["conn"] == "to be created" and fm["geared"] == []
+        assert fm["tags"] == ["concept/anno"] and fm["conn"] == [] and fm["geared"] is False
         assert fm["card_count"] == 2 and fm["citekey"] == KEY and fm["year"] == "1999"
+        assert fm["type"] == "article" and "container" in fm and "access" in fm
         body = main.read_text(encoding="utf-8")
-        assert "# 📚 卡片清單" in body
-        assert f"[核心主張：知覺符號可實作完整概念系統](cards/{KEY}-ANN00001.md)" in body
+        assert f"[核心主張：知覺符號可實作完整概念系統](cards/{CARD1})" in body
         assert f'- **核心**: "{ANN_TEXT}"' in body
-        assert body.index("ANN00001") < body.index("ANN00002")
+        heads = [l for l in body.splitlines() if l.startswith("# ")]
+        assert heads == ["# 📚 卡片清單", "# 概念網絡圖", "# Connection Gear"]
 
-    def test_card_summary_verbatim_and_sections(self, client, tmp_path):
+    def test_card_description_verbatim_and_sections(self, client, tmp_path):
         _act(client, tmp_path)
-        card = tmp_path / KEY / "cards" / f"{KEY}-ANN00001.md"
-        assert _fm(card)["summary"] == ANN_TEXT
+        card = tmp_path / KEY / "cards" / CARD1
+        fm = _fm(card)
+        assert fm["description"] == ANN_TEXT and "summary" not in fm
         text = card.read_text(encoding="utf-8")
-        for heading in ("## 連結網絡", "## 來源脈絡", "## 個人筆記", "## 待解問題"):
-            assert heading in text
-        assert f"[[{KEY}]]" in text
-        assert "核心主張：知覺符號可實作完整概念系統" in text
-        assert "🤖" not in text and "## 說明" not in text  # 不產生 LLM 內容
+        heads = [l for l in text.splitlines() if l.startswith("## ")]
+        assert heads == ["## 說明", "## 連結網絡", "## 來源脈絡", "## 個人筆記", "## 待解問題"]
+        assert f"[[{KEY}]]" in text and "核心主張：知覺符號可實作完整概念系統" in text
+        assert "🤖" not in text  # 不產生 LLM 內容
 
-    def test_rerun_keeps_human_fields(self, client, session, tmp_path):
+    def test_rerun_appends_without_renumbering(self, client, tmp_path, extra_anns):
         res = _act(client, tmp_path)
         main = Path(res.index_file)
         text = main.read_text(encoding="utf-8")
-        text = text.replace("conn: to be created", 'conn: "[[🔗Embodied concepts]]"')
-        text = text.replace("# 📚 卡片清單", "我寫的段落\n\n# 📚 卡片清單")
+        text = text.replace("conn: []", 'conn:\n- "[[🔗Embodied concepts]]"')
+        text = text.replace("# 概念網絡圖", "# 概念網絡圖\n\n我寫的段落")
         main.write_text(text, encoding="utf-8")
+        card2 = tmp_path / KEY / "cards" / CARD2
+        card2.write_text(card2.read_text(encoding="utf-8") + "\n人加的一行\n", encoding="utf-8")
 
-        ANNS.append({
-            "key": "ANN00004", "itemType": "annotation", "parentItem": "PDF00001",
-            "annotationType": "highlight", "annotationText": "New line.", "annotationComment": "",
-            "annotationColor": "#ffd400", "annotationPageLabel": "600",
-            "annotationSortIndex": "00020|000100|00050", "tags": [],
-        })
-        try:
-            res = _act(client, tmp_path)
-        finally:
-            ANNS.pop()
+        # 新標注的閱讀順序排在最前面，仍接在最大編號之後
+        extra_anns(_new_ann("ANN00004", sort="00000|000000|00001"))
+        res = _act(client, tmp_path)
         after = main.read_text(encoding="utf-8")
-        assert 'conn: "[[🔗Embodied concepts]]"' in after
-        assert "我寫的段落" in after
+        assert "[[🔗Embodied concepts]]" in after and "我寫的段落" in after
         assert _fm(main)["card_count"] == 3
-        assert f"{KEY}-ANN00004" in after
+        assert _fm(tmp_path / KEY / "cards" / f"{KEY}-003.md")["zotero_annotation"] == "ANN00004"
+        assert _fm(tmp_path / KEY / "cards" / CARD1)["zotero_annotation"] == "ANN00001"
+        assert "人加的一行" in card2.read_text(encoding="utf-8")
         assert res.created == 1 and res.skipped == 2
 
-    def test_missing_markers_not_overwritten(self, client, tmp_path):
+    def test_deleted_card_restored(self, client, tmp_path):
+        _act(client, tmp_path)
+        (tmp_path / KEY / "cards" / CARD2).unlink()
+        res = _act(client, tmp_path)
+        # 刪掉的卡片補回，給下一個可用編號（既有編號不動）
+        assert res.created == 1
+        assert _fm(tmp_path / KEY / "cards" / f"{KEY}-002.md")["zotero_annotation"] == "ANN00002"
+
+    def test_existing_main_note_without_markers_writes_nothing(self, client, tmp_path):
+        folder = tmp_path / KEY
+        (folder / "cards").mkdir(parents=True)
+        main = folder / f"{KEY}.md"
+        main.write_text("---\ntitle: x\ncard_count: 30\n---\n# 📚 卡片清單\n舊流程匯入\n", encoding="utf-8")
+        old = folder / "cards" / f"{KEY}-001.md"
+        old.write_text("---\ntitle: 舊卡\ndescription: 舊\n---\n", encoding="utf-8")
+        before = {p: p.read_bytes() for p in folder.rglob("*") if p.is_file()}
+        with pytest.raises(ZoteroError) as e:
+            _act(client, tmp_path)
+        assert "沒有卡片清單標記" in str(e.value)
+        after = {p: p.read_bytes() for p in folder.rglob("*") if p.is_file()}
+        assert after == before
+
+    def test_orphans_only_cards_with_annotation_key(self, client, tmp_path):
+        _act(client, tmp_path)
+        cards = tmp_path / KEY / "cards"
+        (cards / f"{KEY}-010.md").write_text("---\ntitle: 人寫的卡\n---\n", encoding="utf-8")
+        gone = cards / f"{KEY}-011.md"
+        gone.write_text("---\ntitle: x\nzotero_annotation: GONE0001\n---\n", encoding="utf-8")
+        res = _act(client, tmp_path)
+        assert [Path(o).name for o in res.orphans] == [gone.name]
+        assert gone.exists()
+
+    def test_color_filter_rerun_no_false_orphans(self, client, tmp_path):
+        _act(client, tmp_path)
+        res = _act(client, tmp_path, colors=["yellow"])
+        assert res.orphans == []
+        assert _fm(Path(res.index_file))["card_count"] == 2
+
+    def test_image_annotations_warned(self, client, tmp_path):
+        res = _act(client, tmp_path)
+        assert any("1 個圖片標注" in w for w in res.warnings)
+
+    @pytest.mark.parametrize("eol", ["\n", "\r\n"])
+    def test_line_endings_preserved(self, client, tmp_path, extra_anns, eol):
         res = _act(client, tmp_path)
         main = Path(res.index_file)
-        main.write_text("---\ntitle: x\n---\n人整理過的主筆記\n", encoding="utf-8")
-        res = _act(client, tmp_path)
-        assert main.read_text(encoding="utf-8") == "---\ntitle: x\n---\n人整理過的主筆記\n"
-        assert any("沒有卡片清單標記" in w for w in res.warnings)
-
-    def test_orphans_ignore_main_note(self, client, tmp_path):
+        raw = main.read_bytes().decode("utf-8")
+        assert "\r\n" not in raw  # 新檔一律 LF
+        main.write_bytes(raw.replace("\n", eol).encode("utf-8"))
+        extra_anns(_new_ann("ANN00005"))
         _act(client, tmp_path)
-        stale = tmp_path / KEY / "cards" / f"{KEY}-GONE0001.md"
-        stale.write_text("x", encoding="utf-8")
-        res = _act(client, tmp_path)
-        assert [Path(o).name for o in res.orphans] == [stale.name]
+        out = main.read_bytes().decode("utf-8")
+        assert _fm(main)["card_count"] == 3
+        if eol == "\n":
+            assert "\r\n" not in out
+        else:
+            assert out.count("\r\n") == out.count("\n")
 
     def test_open_uri(self, client, tmp_path, monkeypatch):
         monkeypatch.setenv("PROGRAMVERSE_DIR", str(tmp_path))
@@ -164,4 +232,4 @@ class TestIdeaverseAndDefault:
                                          client=client)
         assert res.profile == "default" and res.open_uri is None
         assert Path(res.index_file) == (tmp_path / f"{KEY}-index.md").resolve()
-        assert "summary" not in _fm(tmp_path / f"{KEY}-ANN00001.md")
+        assert "description" not in _fm(tmp_path / f"{KEY}-ANN00001.md")

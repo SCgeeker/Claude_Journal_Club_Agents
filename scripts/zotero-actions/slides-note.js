@@ -22,7 +22,8 @@ function topLevelKey(it) {
 
 // 執行 CLI，回傳 { out, exitCode }。優先用 Mozilla Subprocess（取得結束碼），失敗再退回 Zotero 內建。
 async function runCLI(args) {
-  const full = ["--directory", REPO, "run", ...args];
+  // --no-sync：不在執行時重裝套件（常駐的 MCP server 可能鎖住 .venv 內的 exe）
+  const full = ["--directory", REPO, "run", "--no-sync", ...args];
   try {
     const CU = typeof ChromeUtils !== "undefined" ? ChromeUtils : Zotero.getMainWindow().ChromeUtils;
     const { Subprocess } = CU.importESModule("resource://gre/modules/Subprocess.sys.mjs");
@@ -65,7 +66,12 @@ function popup(headline, lines, ms = 10000) {
 }
 
 function describe(r) {
-  if (!r.ok) return `✗ ${r.item}：${r.error}${r.hint ? "（" + r.hint + "）" : ""}`;
+  if (!r.ok) return [`✗ ${r.item}：${r.error}${r.hint ? "（" + r.hint + "）" : ""}`];
+  const warns = (r.warnings || []).map(w => `  ⚠ ${w}`);
+  return [summary(r).replace(/^✓/, warns.length ? "⚠" : "✓"), ...warns];
+}
+
+function summary(r) {
   if (ACTION === "cards") return `✓ ${r.title}：新增 ${r.created}、保留 ${r.skipped}${r.orphans && r.orphans.length ? "、孤兒 " + r.orphans.length : ""}`;
   if (ACTION === "highlights") return `✓ ${r.topic || r.item}：候選 ${r.candidate_count} 段，筆記 ${r.zotero_note_key || "-"}`;
   return `✓ ${r.topic || r.item}：摘要筆記 ${r.zotero_note_key || "-"}`;
@@ -90,7 +96,8 @@ async function run(keys) {
     return;
   }
   const results = res.results || [res];
-  popup(TITLE, results.map(describe), res.ok ? 10000 : 0);
+  const hasWarn = results.some(r => (r.warnings || []).length);
+  popup(TITLE, results.flatMap(describe), res.ok && !hasWarn ? 10000 : 0);   // 有錯誤或警告時不自動關閉
   if (OPEN_OBSIDIAN && res.ok) {
     const uri = results.map(r => r.open_uri).find(Boolean);
     if (uri) Zotero.launchURL(uri);
