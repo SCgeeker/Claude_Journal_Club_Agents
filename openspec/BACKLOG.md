@@ -10,7 +10,7 @@
   - 漏掉 20 份「未經同儕審查」標示（如 `This paper has not been peer reviewed`、PeerJ Preprints、Preprints.org）；PR #6 的規則表未列此類。
   - 漏掉舊式 arXiv 編號（如 `arXiv:cmp-lg/9805006v1`）2 份，以及第 2 頁起才出現「Accepted Manuscript」的 2 份。
 - [ ] **版面判定的已知退步**：右欄多為小字參考文獻的雙欄頁會被判為單欄，且沒有警告；部分期刊首頁（文章資訊與摘要並排）無法可靠判定，目前只發警告。
-- [ ] **右鍵動作的彈窗太寬**：錯誤訊息過長時超出螢幕左側，看不到開頭。應先顯示簡短原因，並把路徑與提示分行。
-- [ ] **右鍵動作的安裝容易出錯**：實測遇到四種狀況：只填 Name 沒填 Menu Label（選單不出現）、快捷鍵誤記為單獨的 `Alt`、貼到路徑未填的範本、手改路徑打錯。應提供指令產生已填好路徑的 Actions & Tags 匯入檔（`type: ActionsTagsBackup` 的 `.yml`），README 改為匯入步驟。
+
+已成案：右鍵動作的安裝與彈窗 → `changes/add-zotero-actions-installer`
 
 已完成：PDF 版面抽取 → `changes/archive/`（layout-aware-extraction）、Zotero 右鍵動作（add-zotero-actions-trigger）
