@@ -1,0 +1,28 @@
+# Tasks
+
+## 1. vault 輸出 profile
+- [ ] 1.1 `vault_profiles.yaml` 與載入（cwd `config/` 覆蓋 > 套件內建；`${VAR}` 展開；未知 profile 報錯並列出可用值）
+- [ ] 1.2 `act`／`ideaverse` 路徑配置：主筆記與 `cards/` 子資料夾
+- [ ] 1.3 act 模板：主筆記（卡片清單標記區）與卡片（`summary`、ACT 區段）
+- [ ] 1.4 主筆記合併：只更新標記區、`card_count`、`updated`；缺標記時不覆寫並警告
+- [ ] 1.5 主筆記 frontmatter 補 `doi`、`authors`、`year`
+- [ ] 1.6 CLI `--profile`、MCP `profile` 參數；結果回報 `main_note`
+- [ ] 1.7 單元測試（路徑、glob 不含主筆記、重跑保留人寫欄位、缺標記、`summary` 逐字、default 不變、emoji 路徑）
+
+## 2. 給腳本呼叫的 CLI 介面
+- [ ] 2.1 `--json`：進度走 stderr，stdout 最後一行為結果 JSON；未預期例外也輸出 `ok:false`
+- [ ] 2.2 結束碼 0／1／2
+- [ ] 2.3 `cards` 多 ITEM，`results` 陣列；單筆失敗不中斷其他
+- [ ] 2.4 鎖檔防重複、`output/logs/zotero-actions.log`
+- [ ] 2.5 `open_uri`（profile 設有 `vault` 名稱時）
+- [ ] 2.6 測試（JSON 格式、錯誤 hint、非 UTF-8 stdout、多 ITEM、鎖檔）
+
+## 3. Actions & Tags
+- [ ] 3.1 四個動作的腳本（摘要筆記、畫線候選、轉成卡片、reader 轉成卡片）
+- [ ] 3.2 安裝與設定說明（README 指令總覽、`integrations/zotero-actions/README.md`）
+
+## 4. 筆電實測（使用者）
+- [ ] 4.1 T1–T10（見實作計畫），結果留言於 PR
+
+## 5. archive
+- [ ] 5.1 archive
