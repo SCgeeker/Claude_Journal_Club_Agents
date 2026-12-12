@@ -11,6 +11,4 @@
   - 漏掉舊式 arXiv 編號（如 `arXiv:cmp-lg/9805006v1`）2 份，以及第 2 頁起才出現「Accepted Manuscript」的 2 份。
 - [ ] **版面判定的已知退步**：右欄多為小字參考文獻的雙欄頁會被判為單欄，且沒有警告；部分期刊首頁（文章資訊與摘要並排）無法可靠判定，目前只發警告。
 
-已成案：右鍵動作的安裝與彈窗 → `changes/add-zotero-actions-installer`
-
-已完成：PDF 版面抽取 → `changes/archive/`（layout-aware-extraction）、Zotero 右鍵動作（add-zotero-actions-trigger）
+已完成：PDF 版面抽取 → `changes/archive/`（layout-aware-extraction）、Zotero 右鍵動作（add-zotero-actions-trigger）、右鍵動作匯入檔（add-zotero-actions-installer）
