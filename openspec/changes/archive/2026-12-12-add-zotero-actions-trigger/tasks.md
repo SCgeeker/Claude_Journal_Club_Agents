@@ -26,7 +26,7 @@
 - [x] 3.4 Windows 兩條啟動流程共用反斜線路徑；啟動失敗時彈窗列出錯誤；T1／T2 改用 Subprocess
 
 ## 4. 筆電實測（使用者）
-- [ ] 4.1 T1–T10（見 `scripts/zotero-actions/README.md`），結果留言於 PR
+- [x] 4.1 實測（2026-12-12，Zotero 10.0.10、Actions & Tags 2.6.3、Windows 11）：T1–T5、T7 在 Zotero 內通過（T3／T3b 逐檔比對 vault）；T6、T8、T9 以 CLI 通過；T10 以樞紐審卡計畫程式確認 8／8 張，未實際執行審卡，也未看 Bases 視圖
 
 ## 5. archive
-- [ ] 5.1 archive
+- [x] 5.1 archive
