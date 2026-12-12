@@ -34,4 +34,4 @@ ACT 結構（`ACT/0️⃣Annotation/{citekey}/{citekey}.md` + `cards/`，主筆�
   `scripts/zotero-actions/`
 - 相容：未指定 `--profile` 時輸出與現行完全相同；不加 `--json` 時 CLI 輸出不變。
 - 不含：薄外掛、候選轉原生畫線、`closeTab` 自動觸發。
-- 風險：ProgramVerse 的格式由本機檢查比對確認；`access` 欄位的內容待維護者確認，目前留空。
+- 風險：ProgramVerse 的格式由本機檢查比對確認（`access` 為網址、`type` 為 BibTeX 類型，維護者 2026-12-12 確認）。

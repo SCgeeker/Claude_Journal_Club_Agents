@@ -115,7 +115,8 @@ class TestActLayout:
         fm = _fm(main)
         assert fm["tags"] == ["concept/anno"] and fm["conn"] == [] and fm["geared"] is False
         assert fm["card_count"] == 2 and fm["citekey"] == KEY and fm["year"] == "1999"
-        assert fm["type"] == "article" and "container" in fm and "access" in fm
+        assert fm["type"] == "article" and "container" in fm and fm["access"] == ""
+        assert fm["authors"] == "Barsalou, L. W."
         body = main.read_text(encoding="utf-8")
         assert f"[核心主張：知覺符號可實作完整概念系統](cards/{CARD1})" in body
         assert f'- **核心**: "{ANN_TEXT}"' in body
@@ -176,6 +177,31 @@ class TestActLayout:
         after = {p: p.read_bytes() for p in folder.rglob("*") if p.is_file()}
         assert after == before
 
+    def test_main_note_with_other_name_writes_nothing(self, client, tmp_path):
+        """主筆記檔名與資料夾不同（如 Horchak-2024a/Horchak-2024.md）也要擋下。"""
+        folder = tmp_path / KEY
+        (folder / "cards").mkdir(parents=True)
+        (folder / "Barsalou-1999.md").write_text("---\ntitle: x\n---\n舊流程\n", encoding="utf-8")
+        (folder / "cards" / f"{KEY}-001.md").write_text("---\ntitle: 舊卡\n---\n", encoding="utf-8")
+        before = {p: p.read_bytes() for p in folder.rglob("*") if p.is_file()}
+        with pytest.raises(ZoteroError) as e:
+            _act(client, tmp_path, force=True)
+        assert "Barsalou-1999.md" in str(e.value)
+        assert {p: p.read_bytes() for p in folder.rglob("*") if p.is_file()} == before
+
+    def test_foreign_cards_without_main_note_writes_nothing(self, client, tmp_path):
+        cards = tmp_path / KEY / "cards"
+        cards.mkdir(parents=True)
+        (cards / f"{KEY}-001.md").write_text("---\ntitle: 舊卡\ndescription: 舊\n---\n", encoding="utf-8")
+        with pytest.raises(ZoteroError) as e:
+            _act(client, tmp_path)
+        assert "1 張" in str(e.value)
+        assert sorted(p.name for p in (tmp_path / KEY).rglob("*.md")) == [f"{KEY}-001.md"]
+
+    def test_empty_folder_is_fine(self, client, tmp_path):
+        (tmp_path / KEY / "cards").mkdir(parents=True)
+        assert _act(client, tmp_path).created == 2
+
     def test_orphans_only_cards_with_annotation_key(self, client, tmp_path):
         _act(client, tmp_path)
         cards = tmp_path / KEY / "cards"
@@ -233,3 +259,32 @@ class TestIdeaverseAndDefault:
         assert res.profile == "default" and res.open_uri is None
         assert Path(res.index_file) == (tmp_path / f"{KEY}-index.md").resolve()
         assert "description" not in _fm(tmp_path / f"{KEY}-ANN00001.md")
+
+
+class TestBibFields:
+    def test_authors_apa(self):
+        item = {"creators": [
+            {"creatorType": "author", "firstName": "Ummul-Kiram", "lastName": "Kathawalla"},
+            {"creatorType": "author", "firstName": "Moin", "lastName": "Syed"},
+            {"creatorType": "editor", "firstName": "X", "lastName": "Editor"},
+        ]}
+        assert zmod._authors_apa(item) == "Kathawalla, U.-K., & Syed, M."
+        three = {"creators": [{"lastName": "A", "firstName": "B"}, {"lastName": "C", "firstName": "D"},
+                              {"name": "WHO"}]}
+        assert zmod._authors_apa(three) == "A, B., C, D., & WHO"
+
+    @pytest.mark.parametrize("item,expected", [
+        ({"url": "https://x.org/a", "DOI": "10.1/x"}, "https://x.org/a"),
+        ({"DOI": "10.1/x"}, "https://doi.org/10.1/x"),
+        ({}, ""),
+    ])
+    def test_access(self, item, expected):
+        assert zmod._access(item) == expected
+
+    @pytest.mark.parametrize("zt,bib", [
+        ("journalArticle", "article"), ("magazineArticle", "article"), ("bookSection", "incollection"),
+        ("conferencePaper", "inproceedings"), ("thesis", "phdthesis"), ("report", "techreport"),
+        ("book", "book"), ("preprint", "misc"), ("webpage", "misc"),
+    ])
+    def test_bibtex_type(self, zt, bib):
+        assert zmod._BIBTEX_TYPES.get(zt, "misc") == bib

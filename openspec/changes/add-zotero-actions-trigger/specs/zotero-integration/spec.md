@@ -21,7 +21,7 @@ profile 輸出的卡片檔名 MUST 為 `{citekey}-NNN.md`（至少三位數的�
 - **THEN** 新卡為 `-003`，`-001`、`-002` 的檔名與內容不變
 
 ### Requirement: 主筆記合併
-主筆記不存在時 MUST 以模板建立。已存在但沒有 `<!-- claude-lit:cards -->` 與 `<!-- /claude-lit:cards -->` 標記時，MUST NOT 寫入任何檔案（含卡片），並以錯誤結束、說明原因。已存在且有標記時 MUST 只替換標記之間的卡片清單，並只更新 frontmatter 的 `card_count` 與 `updated`；其他 frontmatter 欄位與標記外的內文 MUST 保持不變。卡片清單與 `card_count` MUST 涵蓋卡片資料夾內全部編號卡片，不受本次類型或顏色篩選影響。改寫既有檔案時 MUST 保留其原本的換行字元；新檔 MUST 使用 LF。
+主筆記不存在時 MUST 以模板建立。沒有帶 `<!-- claude-lit:cards -->` 與 `<!-- /claude-lit:cards -->` 標記的 `{citekey}.md`，而論文資料夾內有任何 `.md` 主筆記（不論檔名），或卡片資料夾內有沒有 `zotero_annotation` 的卡片時，MUST NOT 寫入任何檔案（含 `force`），並以錯誤結束、說明原因。已存在且有標記時 MUST 只替換標記之間的卡片清單，並只更新 frontmatter 的 `card_count` 與 `updated`；其他 frontmatter 欄位與標記外的內文 MUST 保持不變。卡片清單與 `card_count` MUST 涵蓋卡片資料夾內全部編號卡片，不受本次類型或顏色篩選影響。改寫既有檔案時 MUST 保留其原本的換行字元；新檔 MUST 使用 LF。
 
 #### Scenario: 重跑保留人寫欄位
 - **WHEN** 人在主筆記填了 `conn` 並在清單外寫了段落，之後新增一條畫線再重跑
@@ -30,6 +30,10 @@ profile 輸出的卡片檔名 MUST 為 `{citekey}-NNN.md`（至少三位數的�
 #### Scenario: 其他流程匯入的論文
 - **WHEN** 主筆記已存在、沒有卡片清單標記，`cards/` 內已有 30 張卡
 - **THEN** 結束時為錯誤，vault 內所有檔案與執行前相同
+
+#### Scenario: 主筆記檔名與資料夾不同
+- **WHEN** 資料夾 `Horchak-2024a/` 內只有 `Horchak-2024.md` 與 30 張舊卡
+- **THEN** 結束時為錯誤，資料夾內所有檔案與執行前相同
 
 #### Scenario: 以顏色篩選重跑
 - **WHEN** 先匯入全部顏色的畫線，再只取黃色重跑
@@ -47,7 +51,7 @@ profile 輸出的卡片檔名 MUST 為 `{citekey}-NNN.md`（至少三位數的�
 - **THEN** 它不出現在 `orphans`
 
 ### Requirement: act 卡片格式
-`act` profile 的卡片 frontmatter MUST 含 `description`，其值逐字等於 `annotationText`；卡片 MUST 依序含「說明」「連結網絡」「來源脈絡」「個人筆記」「待解問題」區段，且 MUST NOT 含任何 LLM 生成內容。主筆記 MUST 依序含卡片清單、含「概念網絡圖」的標題與 `# Connection Gear`。被略過的圖片標注 MUST 在 `warnings` 回報數量。
+`act` profile 的卡片 frontmatter MUST 含 `description`，其值逐字等於 `annotationText`；卡片 MUST 依序含「說明」「連結網絡」「來源脈絡」「個人筆記」「待解問題」區段，且 MUST NOT 含任何 LLM 生成內容。主筆記 MUST 依序含卡片清單、含「概念網絡圖」的標題與 `# Connection Gear`；frontmatter 的 `type` MUST 為 BibTeX entry type（無對應者為 `misc`），`access` MUST 為書目網址，無網址時為 DOI 連結，`authors` MUST 為 `Last, F., & Last, F.` 格式。被略過的圖片標注 MUST 在 `warnings` 回報數量。
 
 #### Scenario: description 等於引文
 - **WHEN** 標注文字為 `The leading AI companies...`

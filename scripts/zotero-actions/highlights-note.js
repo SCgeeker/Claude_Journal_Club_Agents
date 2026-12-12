@@ -3,7 +3,7 @@
 // 安裝與測試步驟見同資料夾 README.md。
 
 // ── 依你的電腦修改 ────────────────────────────────────────────────────────────
-const UV = "C:/Users/YOU/.local/bin/uv.exe";          // uv 完整路徑，用斜線
+const UV = "C:/Users/YOU/.local/bin/uv.exe";          // uv 完整路徑（寫斜線即可，執行時會轉成 Windows 的反斜線）
 const REPO = "D:/path/to/claude_lit_workflow";         // 本 repo 位置（.env 放這裡）
 const TITLE = "claude-lit：畫線候選";
 const ACTION = "highlights";
@@ -20,15 +20,19 @@ function topLevelKey(it) {
   return it.key;
 }
 
-// 執行 CLI，回傳 { out, exitCode }。優先用 Mozilla Subprocess（取得結束碼），失敗再退回 Zotero 內建。
+// Windows 上兩種啟動方式都只認反斜線的完整路徑（Zotero 10 以 PathUtils.isAbsolute 判斷）
+const UV_PATH = Zotero.isWin ? UV.replace(/\//g, "\\") : UV;
+
+// 執行 CLI，回傳 { out, exitCode, error }。優先用 Mozilla Subprocess（取得結束碼），失敗再退回 Zotero 內建。
 async function runCLI(args) {
   // --no-sync：不在執行時重裝套件（常駐的 MCP server 可能鎖住 .venv 內的 exe）
   const full = ["--directory", REPO, "run", "--no-sync", ...args];
+  let primaryError = null;
   try {
     const CU = typeof ChromeUtils !== "undefined" ? ChromeUtils : Zotero.getMainWindow().ChromeUtils;
     const { Subprocess } = CU.importESModule("resource://gre/modules/Subprocess.sys.mjs");
     const proc = await Subprocess.call({
-      command: Zotero.isWin ? UV.replace(/\//g, "\\") : UV,
+      command: UV_PATH,
       arguments: full,
       stderr: "stdout",            // 進度與結果同一管線，避免 stderr 塞滿卡住
       environment: { PYTHONUTF8: "1" },
@@ -37,12 +41,16 @@ async function runCLI(args) {
     let out = "", chunk;
     while ((chunk = await proc.stdout.readString())) out += chunk;
     const { exitCode } = await proc.wait();
-    return { out, exitCode };
+    return { out, exitCode, error: null };
   } catch (e) {
-    Zotero.debug("[claude-lit] Subprocess 失敗，改用 Zotero.Utilities.Internal.subprocess：" + e);
-    // 此函式以「路徑含 /」判斷完整路徑，所以 UV 要用斜線
-    const out = await Zotero.Utilities.Internal.subprocess(UV, full);
-    return { out: out || "", exitCode: null };
+    primaryError = "Subprocess：" + e;
+    Zotero.debug("[claude-lit] " + primaryError + "；改用 Zotero.Utilities.Internal.subprocess");
+  }
+  try {
+    const out = await Zotero.Utilities.Internal.subprocess(UV_PATH, full);
+    return { out: out || "", exitCode: null, error: primaryError };
+  } catch (e) {
+    return { out: "", exitCode: null, error: primaryError + "；備援：" + e };
   }
 }
 
@@ -83,16 +91,21 @@ async function run(keys) {
     return;
   }
   const waiting = popup(TITLE, [`處理 ${keys.length} 筆，完成後會再通知…`], 0);
-  let res = null, out = "", exitCode = null;
+  let res = null, out = "", exitCode = null, error = null;
   try {
-    ({ out, exitCode } = await runCLI(buildArgs(keys)));
+    ({ out, exitCode, error } = await runCLI(buildArgs(keys)));
     res = lastJSON(out);
   } catch (e) {
-    out = String(e);
+    error = String(e);
   }
   waiting.close();
   if (!res) {
-    popup(TITLE, ["✗ 沒有收到結果", (out || "").slice(-300), "詳見 claude_lit_workflow/output/logs/zotero-actions.log"], 0);
+    const lines = ["✗ 沒有收到結果"];
+    if (error) lines.push("啟動錯誤：" + error);
+    if (exitCode !== null) lines.push("結束碼：" + exitCode);
+    if (out) lines.push(out.slice(-300));
+    lines.push("詳見 claude_lit_workflow/output/logs/zotero-actions.log；或檢查 UV 與 REPO 路徑");
+    popup(TITLE, lines, 0);
     return;
   }
   const results = res.results || [res];

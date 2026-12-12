@@ -977,6 +977,44 @@ def _authors(item: Dict[str, Any]) -> str:
     return ", ".join(n for n in names if n)
 
 
+def _initials(given: str) -> str:
+    """Lawrence W. → L. W.；Ummul-Kiram → U.-K."""
+    parts = []
+    for word in given.replace(".", " ").split():
+        parts.append("-".join(f"{seg[0]}." for seg in word.split("-") if seg))
+    return " ".join(parts)
+
+
+def _authors_apa(item: Dict[str, Any]) -> str:
+    """vault 規則格式：`Author, A., & Author, B.`（無作者時用全部 creators）。"""
+    creators = [c for c in item.get("creators") or [] if c.get("creatorType", "author") == "author"]
+    creators = creators or list(item.get("creators") or [])
+    names = []
+    for c in creators:
+        if c.get("name"):
+            names.append(c["name"])
+        elif c.get("lastName"):
+            ini = _initials(c.get("firstName") or "")
+            names.append(f"{c['lastName']}, {ini}" if ini else c["lastName"])
+    if len(names) <= 1:
+        return names[0] if names else ""
+    return ", ".join(names[:-1]) + ", & " + names[-1]
+
+
+_BIBTEX_TYPES = {
+    "journalArticle": "article", "magazineArticle": "article", "newspaperArticle": "article",
+    "book": "book", "bookSection": "incollection", "conferencePaper": "inproceedings",
+    "thesis": "phdthesis", "report": "techreport",
+}
+
+
+def _access(item: Dict[str, Any]) -> str:
+    if item.get("url"):
+        return item["url"]
+    doi = (item.get("DOI") or "").strip()
+    return f"https://doi.org/{doi}" if doi else ""
+
+
 def _year(item: Dict[str, Any]) -> Optional[str]:
     m = re.search(r"(\d{4})", item.get("date") or "")
     return m.group(1) if m else None
@@ -1149,11 +1187,6 @@ def _write_default_cards(request, src, cite_key, anns, all_keys, warnings, emit)
 CARDS_START = "<!-- claude-lit:cards -->"
 CARDS_END = "<!-- /claude-lit:cards -->"
 _FM_PAT = re.compile(r"\A---\r?\n(.*?)\r?\n---\r?\n", re.DOTALL)
-_TYPE_NAMES = {
-    "journalArticle": "article", "preprint": "preprint", "book": "book", "bookSection": "chapter",
-    "conferencePaper": "conference", "thesis": "thesis", "report": "report", "webpage": "web",
-    "magazineArticle": "magazine", "newspaperArticle": "newspaper",
-}
 
 
 def _read_keep_eol(path: Path) -> Tuple[str, str]:
@@ -1189,6 +1222,37 @@ def _container(item: Dict[str, Any]) -> Optional[str]:
     return None
 
 
+def _has_markers(path: Path) -> bool:
+    text, _ = _read_keep_eol(path)
+    return CARDS_START in text and CARDS_END in text
+
+
+def _guard_foreign_folder(index_path: Path, card_dir: Path, safe_key: str) -> None:
+    """論文資料夾已由其他流程建立時拒絕寫入（一個檔都不寫）。
+
+    帶標記的 `{citekey}.md` 存在 → 本工具建立的，放行。否則只要資料夾內有任何主筆記（.md，
+    檔名可能與資料夾不同，如 Horchak-2024a），或 cards/ 內有沒有 zotero_annotation 的卡片，就拒絕。
+    """
+    if index_path.exists() and _has_markers(index_path):
+        return
+    hint = ("這篇可能已用其他流程匯入，為避免卡片混雜，未寫入任何檔案。"
+            f"要改用本工具，請讓主筆記檔名為 {index_path.name}，並在卡片清單前後加上 {CARDS_START} 與 {CARDS_END}；"
+            "或用 --out 輸出到別處")
+    if index_path.exists():
+        raise ZoteroError(f"主筆記已存在，但不是本工具建立的（沒有卡片清單標記）：{index_path}", hint=hint)
+    folder = index_path.parent
+    if folder.is_dir():
+        notes = sorted(p.name for p in folder.glob("*.md"))
+        if notes:
+            raise ZoteroError(
+                f"論文資料夾已有其他主筆記（{'、'.join(notes[:3])}），不是本工具建立的：{folder}", hint=hint)
+    if card_dir.is_dir():
+        foreign = [p for p in card_dir.glob("*.md") if not _read_fm(p).get("zotero_annotation")]
+        if foreign:
+            raise ZoteroError(
+                f"cards/ 內已有 {len(foreign)} 張不是由 Zotero 標注產生的卡片：{card_dir}", hint=hint)
+
+
 def _write_profile_cards(request, profile, src, cite_key, anns, all_keys, warnings, emit) -> ZoteroCardsResult:
     """vault profile：主筆記 + cards/{citekey}-NNN.md；以卡片 frontmatter 的 zotero_annotation 對應標注。"""
     safe_key = _safe_filename(cite_key)
@@ -1196,16 +1260,7 @@ def _write_profile_cards(request, profile, src, cite_key, anns, all_keys, warnin
     index_path = base / profile.main_note.format(citekey=safe_key)
     card_dir = base / profile.cards_dir.format(citekey=safe_key)
 
-    # 既有主筆記沒有標記：多半是其他流程匯入的論文，一個檔都不寫
-    if index_path.exists():
-        text, _ = _read_keep_eol(index_path)
-        if CARDS_START not in text or CARDS_END not in text:
-            raise ZoteroError(
-                f"主筆記已存在，但不是本工具建立的（沒有卡片清單標記）：{index_path}",
-                hint="這篇可能已用其他流程匯入，為避免卡片混雜，未寫入任何檔案。"
-                     f"要改用本工具，請在主筆記的卡片清單前後加上 {CARDS_START} 與 {CARDS_END}，"
-                     "或用 --out 輸出到別處",
-            )
+    _guard_foreign_folder(index_path, card_dir, safe_key)
 
     card_tpl = _load_template(profile.card_template)
     card_dir.mkdir(parents=True, exist_ok=True)
@@ -1290,12 +1345,12 @@ def _write_main_note(profile, path: Path, src, cite_key: str, entries, today: st
     if not path.exists():
         fm: Dict[str, Any] = {
             "title": src.title,
-            "authors": _authors(src.item) or None,
+            "authors": _authors_apa(src.item) or None,
             "year": _year(src.item),
             "container": _container(src.item),
-            "type": _TYPE_NAMES.get(src.item.get("itemType"), src.item.get("itemType")),
+            "type": _BIBTEX_TYPES.get(src.item.get("itemType"), "misc"),
             "doi": src.item.get("DOI") or None,
-            "access": "",
+            "access": _access(src.item),
             "citekey": cite_key,
             "zotero_item": src.item_key,
         }
