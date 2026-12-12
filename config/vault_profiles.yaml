@@ -1,0 +1,46 @@
+# vault 輸出 profile（zotero-lit cards --profile NAME）
+#
+# 載入順序：cwd 的 config/vault_profiles.yaml > 套件內建。
+# base_dir 可用 ${VAR} 讀環境變數（.env 也算）；--out 會取代 base_dir。
+# 路徑樣式中的 {citekey} 會換成該書目的 citekey。
+# 卡片檔名為 {citekey}-NNN.md（連續編號）；以卡片 frontmatter 的 zotero_annotation 對應 Zotero 標注，
+# 重跑時新畫線接在最大編號之後，既有卡片不重新編號。
+#
+# default 保留舊行為（卡片與 {citekey}-index.md 同層），不需設定。
+
+profiles:
+  act:
+    # ProgramVerse / ACT 結構：ACT/0️⃣Annotation/{citekey}/{citekey}.md + cards/
+    base_dir: "${PROGRAMVERSE_DIR}/ACT/0️⃣Annotation"
+    vault: "${PROGRAMVERSE_VAULT:-}"         # Obsidian vault 名稱；有值時結果附 obsidian:// 連結
+    vault_root: "${PROGRAMVERSE_DIR:-}"      # vault 根目錄，用來算連結中的相對路徑
+    main_note: "{citekey}/{citekey}.md"
+    cards_dir: "{citekey}/cards"
+    main_template: "templates/markdown/zotero_act_main.jinja2"
+    card_template: "templates/markdown/zotero_act_card.jinja2"
+    # 主筆記第一次建立時的 frontmatter（另含 title、authors、year、container、type、doi、access 等書目欄位）；
+    # 之後重跑只更新 card_count 與 updated
+    main_frontmatter:
+      tags:
+        - concept/anno
+      annotated: true
+      conn: []
+      geared: false
+      imported_from: zotero
+
+  ideaverse:
+    # IdeaVerse 只取論文卡當材料；先落在 +/ 暫存區，由人移到 raw 資料夾
+    base_dir: "${IDEAVERSE_DIR}/+"
+    vault: "${IDEAVERSE_VAULT:-}"
+    vault_root: "${IDEAVERSE_DIR:-}"
+    main_note: "{citekey}/{citekey}_index.md"
+    cards_dir: "{citekey}/cards"
+    main_template: "templates/markdown/zotero_act_main.jinja2"
+    card_template: "templates/markdown/zotero_act_card.jinja2"
+    main_frontmatter:
+      tags:
+        - concept/anno
+      annotated: true
+      conn: []
+      geared: false
+      imported_from: zotero

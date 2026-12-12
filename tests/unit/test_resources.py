@@ -20,6 +20,10 @@ SYNCED_RESOURCES = [
     "templates/prompts/highlight_guide_template.jinja2",
     "templates/markdown/zotero_annotation_card.jinja2",
     "templates/markdown/zotero_annotation_index.jinja2",
+    "templates/markdown/zotero_act_main.jinja2",
+    "templates/markdown/zotero_act_cards_block.jinja2",
+    "templates/markdown/zotero_act_card.jinja2",
+    "config/vault_profiles.yaml",
     "config/settings.yaml",
     "config/model_selection.yaml",
 ]

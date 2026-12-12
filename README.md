@@ -79,6 +79,7 @@ uv run zettel --pdf paper.pdf --no-ground                  # 關閉逐字回溯�
 | `uv run slides --zotero ITEM --zotero-note` | PDF 直接取自 Zotero，簡報摘要存成該書目的 Zotero 筆記 |
 | `uv run zotero-lit highlights ITEM --note` | 畫線候選提示（逐字比對 PDF），存成 Zotero 筆記供 reader 對照 |
 | `uv run zotero-lit cards ITEM --out <vault 暫存區>` | 由 Zotero reader 的畫線與筆記生成 Markdown 卡片 |
+| `uv run zotero-lit cards ITEM... --profile act` | 卡片直接寫進 vault 的 ACT 結構（`{citekey}/{citekey}.md` + `cards/`） |
 | `uv run mcp-server` | 啟動 MCP server（stdio；`--transport http` 為 Streamable HTTP） |
 
 完整參數：執行 `uv run <指令> --help`，或 `uv run guide` 印出所有選項與風格清單；行為規格見 `openspec/`。
@@ -94,6 +95,10 @@ uv run zettel --pdf paper.pdf --no-ground                  # 關閉逐字回溯�
 PDF 抽取依頁面幾何判斷版面：支援單欄、雙欄、三欄，標題與摘要等全寬區塊先輸出，正文繞過頁中的全寬圖表；平台封面頁、下載浮水印、稿件行號不進正文。版面無法可靠判定的頁會列在警告中。本工具只處理可直接複製文字的 PDF：掃描檔（含加了 OCR 文字層者）會直接報錯；帶浮水印的未定稿（Accepted Article、preprint 等）照常處理，但會提示改用正式出版的 PDF。抽取品質可用 `scripts/eval_layout.py` 對自己的 Zotero 庫評估（期刊 PDF 不進版控）。
 
 設定：Zotero 設定 → 進階 → 勾選「允許此電腦上的其他應用程式與 Zotero 通訊」。寫入筆記需金鑰：Zotero 10+ 執行 `uv run zotero-lit auth`，舊版填 `ZOTERO_API_KEY` + `ZOTERO_LIBRARY_ID`（見 `.env.example`）。citekey 依序取 Zotero 原生欄位 → Extra 的 `Citation Key:` → Better BibTeX → `Author-Year`。卡片與索引模板在 `templates/markdown/zotero_annotation_*.jinja2`，可依 vault 格式改寫。
+
+**vault profile**：`--profile act` 依 `config/vault_profiles.yaml` 把卡片寫進 ProgramVerse 的 ACT 結構（路徑由 `.env` 的 `PROGRAMVERSE_DIR` 決定）：主筆記 `{citekey}/{citekey}.md` 帶 `concept/anno`、`conn`、`geared`、`card_count`，卡片為 `cards/{citekey}-NNN.md`，frontmatter 的 `description` 為逐字引文、`zotero_annotation` 對應 Zotero 標注。重跑只更新主筆記標記區內的卡片清單與 `card_count`，新畫線接在最大編號之後、既有卡片不重新編號，你填的欄位與內文不動。主筆記已存在但不是本工具建立的（沒有標記）時，不寫入任何檔案並回報錯誤。另有 `ideaverse` profile（落在 `+/` 暫存區）。
+
+**在 Zotero 右鍵執行**：`--json` 讓 stdout 只輸出一行結果 JSON（`slides`、`zotero-lit highlights`、`zotero-lit cards` 皆可），給 Actions & Tags 外掛的腳本使用。腳本與安裝步驟見 [`scripts/zotero-actions/`](scripts/zotero-actions/README.md)。
 
 ## MCP Server
 
