@@ -5,6 +5,7 @@
     uv run zotero-lit auth                       # Zotero 10+：申請 local API 寫入金鑰
     uv run zotero-lit highlights ITEM [--note]   # 畫線候選提示（可存成 Zotero 筆記）
     uv run zotero-lit cards ITEM... [--out DIR] [--profile act]   # Zotero 畫線 → Markdown 卡片
+    uv run zotero-lit actions [--uv PATH] [--out FILE]           # 產生 Actions & Tags 右鍵動作匯入檔
 
 加 --json 時進度寫到 stderr，stdout 只輸出一行結果 JSON（給 Zotero Actions & Tags 腳本用）。
 
@@ -138,6 +139,25 @@ def cmd_cards(args) -> int:
     return 1 if failed else 0
 
 
+def cmd_actions(args) -> int:
+    from claude_lit.api.zotero_actions import write_actions_file
+
+    info = write_actions_file(out=args.out, uv=args.uv, profile=args.profile,
+                              open_obsidian=args.open_obsidian)
+    print(f"✅ 已產生右鍵動作匯入檔：{info['output_file']}")
+    print(f"   專案位置：{info['repo']}")
+    print(f"   uv：{info['uv'] or '執行時自動尋找（使用者資料夾的 .local/bin → 系統 PATH）'}")
+    for w in info["warnings"]:
+        print(f"⚠️  {w}")
+    print("\n匯入步驟：")
+    print("  1. Zotero → 編輯（macOS：Zotero）→ 設定 → Actions & Tags")
+    print("  2. 先刪除先前手動建立的 claude-lit 動作（否則選單會重複）")
+    print("  3. 按動作清單下方的 Import，選上面的檔案，確認新增／覆蓋數量後匯入")
+    print("  4. 在書目或 PDF 閱讀器按右鍵 → claude-lit：…")
+    print("專案搬家、換電腦或更新本工具後，請重新執行本指令再匯入（會覆蓋舊版，不會重複）。")
+    return 0
+
+
 def _print_cards(result) -> None:
     print(f"\n✅ {result.title}（{result.cite_key}）")
     print(f"   新增 {result.created}、覆寫 {result.updated}、保留既有 {result.skipped}")
@@ -189,6 +209,16 @@ def build_parser() -> argparse.ArgumentParser:
                          help="vault 輸出 profile（config/vault_profiles.yaml）：" + "、".join(available_profiles()))
     p_cards.add_argument("--json", action="store_true", help="stdout 只輸出一行結果 JSON（給腳本用）")
     p_cards.set_defaults(func=cmd_cards)
+
+    p_act = sub.add_parser("actions", help="產生 Zotero Actions & Tags 右鍵動作匯入檔")
+    p_act.add_argument("--uv", help="uv 完整路徑（預設：執行時自動尋找）")
+    p_act.add_argument("--out", type=Path,
+                       help="輸出檔（預設 output/zotero-actions/claude-lit-actions.yml）")
+    p_act.add_argument("--profile", default="act",
+                       help="「轉成卡片」用的 vault profile（預設 act）：" + "、".join(available_profiles()))
+    p_act.add_argument("--open-obsidian", action="store_true",
+                       help="轉成卡片完成後開啟 Obsidian 主筆記（需設 PROGRAMVERSE_VAULT）")
+    p_act.set_defaults(func=cmd_actions)
     return parser
 
 
