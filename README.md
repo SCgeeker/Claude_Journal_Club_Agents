@@ -80,6 +80,7 @@ uv run zettel --pdf paper.pdf --no-ground                  # 關閉逐字回溯�
 | `uv run zotero-lit highlights ITEM --note` | 畫線候選提示（逐字比對 PDF），存成 Zotero 筆記供 reader 對照 |
 | `uv run zotero-lit cards ITEM --out <vault 暫存區>` | 由 Zotero reader 的畫線與筆記生成 Markdown 卡片 |
 | `uv run zotero-lit cards ITEM... --profile act` | 卡片直接寫進 vault 的 ACT 結構（`{citekey}/{citekey}.md` + `cards/`） |
+| `uv run zotero-lit actions` | 產生 Zotero 右鍵動作（Actions & Tags）匯入檔 |
 | `uv run mcp-server` | 啟動 MCP server（stdio；`--transport http` 為 Streamable HTTP） |
 
 完整參數：執行 `uv run <指令> --help`，或 `uv run guide` 印出所有選項與風格清單；行為規格見 `openspec/`。
@@ -98,7 +99,12 @@ PDF 抽取依頁面幾何判斷版面：支援單欄、雙欄、三欄，標題�
 
 **vault profile**：`--profile act` 依 `config/vault_profiles.yaml` 把卡片寫進 ProgramVerse 的 ACT 結構（路徑由 `.env` 的 `PROGRAMVERSE_DIR` 決定）：主筆記 `{citekey}/{citekey}.md` 帶 `concept/anno`、`conn`、`geared`、`card_count`，卡片為 `cards/{citekey}-NNN.md`，frontmatter 的 `description` 為逐字引文、`zotero_annotation` 對應 Zotero 標注。重跑只更新主筆記標記區內的卡片清單與 `card_count`，新畫線接在最大編號之後、既有卡片不重新編號，你填的欄位與內文不動。主筆記已存在但不是本工具建立的（沒有標記）時，不寫入任何檔案並回報錯誤。另有 `ideaverse` profile（落在 `+/` 暫存區）。
 
-**在 Zotero 右鍵執行**：`--json` 讓 stdout 只輸出一行結果 JSON（`slides`、`zotero-lit highlights`、`zotero-lit cards` 皆可），給 Actions & Tags 外掛的腳本使用。腳本與安裝步驟見 [`scripts/zotero-actions/`](scripts/zotero-actions/README.md)。
+**在 Zotero 右鍵執行**（[Actions & Tags](https://github.com/windingwind/zotero-actions-tags) 外掛）兩步完成：
+
+1. 在本 repo 執行 `uv run zotero-lit actions`，產生 `output/zotero-actions/claude-lit-actions.yml`（已填好本機專案位置；`uv` 於執行時自動尋找，或以 `--uv` 指定）。
+2. Zotero → 設定 → Actions & Tags → Import 匯入該檔，得到「摘要筆記」「畫線候選」「轉成卡片」（條目與閱讀器）四個右鍵動作。
+
+先前手動建立的動作請先刪除，否則選單會重複；專案搬家或更新後重新產生再匯入即可（會覆蓋舊版）。動作透過 `--json`（stdout 只輸出一行結果 JSON）呼叫 CLI。細節、實測清單與疑難排解見 [`scripts/zotero-actions/`](scripts/zotero-actions/README.md)。
 
 ## MCP Server
 

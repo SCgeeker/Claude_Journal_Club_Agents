@@ -77,6 +77,7 @@ Put any provider's API key in `.env`:
 | `uv run zotero-lit highlights ITEM --note` | Highlight suggestions (verified verbatim against the PDF), saved as a Zotero note for the reader |
 | `uv run zotero-lit cards ITEM --out <vault inbox>` | Turn your Zotero reader highlights and comments into Markdown cards |
 | `uv run zotero-lit cards ITEM... --profile act` | Write cards straight into the vault's ACT layout (`{citekey}/{citekey}.md` + `cards/`) |
+| `uv run zotero-lit actions` | Generate the import file for Zotero right-click actions (Actions & Tags) |
 | `uv run mcp-server` | Start the MCP server (stdio; `--transport http` for Streamable HTTP) |
 
 Full options: run `uv run <command> --help`, or `uv run guide` to print every option and style; behavior specs live in `openspec/`.
@@ -95,7 +96,12 @@ Setup: Zotero Settings → Advanced → enable "Allow other applications on this
 
 **Vault profiles**: `--profile act` uses `config/vault_profiles.yaml` to write cards into ProgramVerse's ACT layout (path from `PROGRAMVERSE_DIR` in `.env`): a main note `{citekey}/{citekey}.md` with `concept/anno`, `conn`, `geared` and `card_count`, and cards named `cards/{citekey}-NNN.md` whose frontmatter holds the verbatim quote as `description` and the Zotero annotation key as `zotero_annotation`. Re-runs update only the card list between markers and `card_count`; new highlights get the next number and existing cards are never renumbered; fields and text you wrote stay untouched. If the main note already exists but was not created by this tool (no markers), nothing is written and an error is reported. An `ideaverse` profile writes to the `+/` inbox.
 
-**Run from a Zotero right-click**: `--json` makes stdout a single line of JSON (`slides`, `zotero-lit highlights`, `zotero-lit cards`), for scripts in the Actions & Tags plugin. Scripts and setup: [`scripts/zotero-actions/`](scripts/zotero-actions/README.md).
+**Run from a Zotero right-click** ([Actions & Tags](https://github.com/windingwind/zotero-actions-tags) plugin) in two steps:
+
+1. In this repo, run `uv run zotero-lit actions`. It writes `output/zotero-actions/claude-lit-actions.yml` with this machine's project location filled in (`uv` is found at run time, or set it with `--uv`).
+2. In Zotero → Settings → Actions & Tags, click Import and pick that file. You get four right-click actions: summary note, highlight candidates, and cards (item menu and reader menu).
+
+Delete any actions you created by hand first, or the menu shows duplicates. After moving or updating the project, regenerate and import again; the fixed keys overwrite the old actions. The actions call the CLI with `--json` (stdout is a single line of JSON). Details, test checklist and troubleshooting: [`scripts/zotero-actions/`](scripts/zotero-actions/README.md).
 
 ## MCP Server
 

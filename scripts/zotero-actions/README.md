@@ -2,28 +2,42 @@
 
 在 Zotero 裡右鍵就能執行 claude-lit，不必開終端機。用 [Actions & Tags](https://github.com/windingwind/zotero-actions-tags) 外掛（v2.6.1 以上，支援 Zotero 10）呼叫本 repo 的 CLI；邏輯都在 Python，Zotero 升版不必改這裡。
 
-| 檔案 | 選單 | 做什麼 |
+四個動作由 `uv run zotero-lit actions` 產生成一個匯入檔，你只需要匯入，不必貼腳本或改路徑。腳本只有一份來源（套件內的 `src/claude_lit/resources/zotero_actions/action.js`），四個動作只差在設定。
+
+| 選單標籤 | 位置 | 做什麼 |
 | --- | --- | --- |
-| `slides-note.js` | Item Menu | 簡報摘要存成書目的 Zotero 子筆記 |
-| `highlights-note.js` | Item Menu | 畫線候選存成子筆記 |
-| `cards.js` | Item Menu（可多選） | 畫線與筆記 → vault 卡片（預設 `act` profile） |
-| `cards-reader.js` | Reader Menu | 同上，對目前開啟的 PDF |
+| claude-lit：摘要筆記 | 條目右鍵 | 簡報摘要存成書目的 Zotero 子筆記（多選時逐篇處理） |
+| claude-lit：畫線候選 | 條目右鍵 | 畫線候選存成子筆記（多選時逐篇處理） |
+| claude-lit：轉成卡片 | 條目右鍵（可多選） | 畫線與筆記 → vault 卡片（預設 `act` profile） |
+| claude-lit：轉成卡片 | PDF 閱讀器右鍵 | 同上，對目前開啟的 PDF |
 
 ## 安裝
 
-1. 先在終端機確認 CLI 可用：`uv run zotero-lit cards ITEM --profile act --json` 會輸出一行 `{"ok": ...}`。腳本以 `uv run --no-sync` 執行，所以更新程式後請先手動 `uv sync` 一次。
+1. 先在終端機確認 CLI 可用：`uv run zotero-lit cards ITEM --profile act --json` 會輸出一行 `{"ok": ...}`。右鍵動作以 `uv run --no-sync` 執行，所以更新程式後請先手動 `uv sync` 一次。
 2. `.env`（放在本 repo 根目錄）加上：
    ```
    PROGRAMVERSE_DIR=D:/你的/ProgramVerse          # act profile 的 vault 根目錄
    PROGRAMVERSE_VAULT=ProgramVerse                # 選填：Obsidian vault 名稱，用於完成後開啟主筆記
    ZOTERO_LOCAL_API_KEY=...                       # 摘要與候選要寫 Zotero 筆記時需要（uv run zotero-lit auth）
    ```
-3. Zotero → 工具 → 附加元件，安裝 Actions & Tags。
-4. Actions & Tags 設定 → 新增動作，每個腳本一個：
-   - Event：留空；Operation：Script；Data：貼上整個 `.js` 內容
-   - Menu Label：`claude-lit：摘要筆記` 等（見表格）
-   - 勾選表格中的選單位置
-5. 把每個腳本開頭的 `UV` 與 `REPO` 改成你的路徑，例如 `C:/Users/you/.local/bin/uv.exe`（在終端機執行 `where uv` 可查）。寫斜線即可，腳本在 Windows 上會轉成反斜線。
+3. Zotero → 工具 → 附加元件，安裝 Actions & Tags（v2.6.1 以上）。
+4. 在本 repo 資料夾執行：
+   ```
+   uv run zotero-lit actions
+   ```
+   產生 `output/zotero-actions/claude-lit-actions.yml`（不進版控），已填好本機的專案位置。
+5. Zotero → 設定 → Actions & Tags：**先刪除先前手動建立的 claude-lit 動作**（不同 key，匯入不會覆蓋，選單會重複），再按 Import 選上面的檔案。
+
+之後專案搬家、換電腦或更新本工具，重新執行第 4 步再匯入即可：key 固定，會覆蓋舊版、不會重複。
+
+### 選項
+
+| 選項 | 用途 |
+| --- | --- |
+| `--uv PATH` | 指定 uv 完整路徑。未指定時，動作執行時依序找使用者資料夾的 `.local/bin`（官方安裝程式的預設位置）與系統 PATH；都找不到會在彈窗說明 |
+| `--profile NAME` | 「轉成卡片」用的 vault profile（預設 `act`） |
+| `--open-obsidian` | 轉成卡片完成後開啟 Obsidian 主筆記（需設 `PROGRAMVERSE_VAULT`） |
+| `--out FILE` | 匯入檔位置 |
 
 ## 實測清單
 
@@ -64,7 +78,9 @@ return { exitCode: (await proc.wait()).exitCode, out };
 ## 疑難排解
 
 - 彈窗「沒有收到結果」：看 `output/logs/zotero-actions.log`；或在終端機用同樣參數執行一次。
-- 腳本先用 Mozilla Subprocess（可取得結束碼），失敗才改用 `Zotero.Utilities.Internal.subprocess`；兩者在 Windows 都只認反斜線的完整路徑（Zotero 10 以 `PathUtils.isAbsolute` 判斷），腳本會自動轉換。兩條都失敗時，彈窗會列出啟動錯誤。
+- 動作先用 Mozilla Subprocess（可取得結束碼），失敗才改用 `Zotero.Utilities.Internal.subprocess`；兩者在 Windows 都只認反斜線的完整路徑（Zotero 10 以 `PathUtils.isAbsolute` 判斷），產生匯入檔與執行時都會自動轉換。兩條都失敗時，彈窗會列出啟動錯誤。
 - 只支援「我的文庫」，群組文庫的書目會被略過（Local API 讀的是 `users/0`）。
-- 不開 Zotero 也能測腳本流程：`node scripts/zotero-actions/harness.mjs cards.js`（以假的 Zotero 物件執行，真的呼叫 CLI；`--fake-ok` 用假的成功結果測彈窗）。uv 取自 PATH，或以環境變數 `CLAUDE_LIT_UV` 指定。
+- 不開 Zotero 也能測匯入檔：`node scripts/zotero-actions/harness.mjs claude-lit-cards`（讀 `output/zotero-actions/claude-lit-actions.yml`，以假的 Zotero 物件執行，真的呼叫 CLI）。`--fake-ok`／`--fake-error` 用假的結果測彈窗；`--home DIR`、`--no-path` 測 uv 自動偵測。
+- 彈窗「找不到 uv」：在終端機執行 `where uv`（macOS／Linux：`which uv`），再 `uv run zotero-lit actions --uv <該路徑>` 並重新匯入。
+- 彈窗第一行是書目與簡短原因；路徑、提示另起一行，過長的技術細節會截短，完整訊息在 `output/logs/zotero-actions.log`。
 - 彈窗有錯誤或警告（例如圖片標注未轉成卡片）時不會自動關閉。
