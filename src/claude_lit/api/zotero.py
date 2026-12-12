@@ -53,6 +53,7 @@ from .pdf_layout import (
     page_signature,
 )
 from .progress import ProgressCallback, ProgressEvent
+from .vault_profiles import get_profile, resolve_base, vault_name, vault_root
 
 logger = logging.getLogger("claude_lit_workflow.api.zotero")
 
@@ -1042,11 +1043,23 @@ def generate_zotero_cards(
             hint="請先在 Zotero reader 畫線；或放寬 annotation_types / colors 條件",
         )
 
-    out_dir = Path(request.output_dir) if request.output_dir else Path("output") / "zotero_cards" / _safe_filename(cite_key)
-    out_dir.mkdir(parents=True, exist_ok=True)
-    card_tpl = _load_template("templates/markdown/zotero_annotation_card.jinja2")
-    index_tpl = _load_template("templates/markdown/zotero_annotation_index.jinja2")
-    index_name = f"{_safe_filename(cite_key)}-index"
+    profile = get_profile(request.profile)
+    safe_key = _safe_filename(cite_key)
+    if profile.is_default:
+        out_dir = Path(request.output_dir) if request.output_dir else Path("output") / "zotero_cards" / safe_key
+        card_dir = out_dir
+        index_name = f"{safe_key}-index"
+        index_path = out_dir / f"{index_name}.md"
+        card_tpl = _load_template("templates/markdown/zotero_annotation_card.jinja2")
+    else:
+        base = resolve_base(profile, request.output_dir)
+        index_path = base / profile.main_note.format(citekey=safe_key)
+        card_dir = base / profile.cards_dir.format(citekey=safe_key)
+        out_dir = index_path.parent
+        index_name = index_path.stem
+        card_tpl = _load_template(profile.card_template)
+    card_dir.mkdir(parents=True, exist_ok=True)
+    index_path.parent.mkdir(parents=True, exist_ok=True)
     today = datetime.now().strftime("%Y-%m-%d")
 
     emit(ProgressEvent(stage="write", message=f"正在寫入 {len(anns)} 張卡片...", total=len(anns)))
@@ -1056,9 +1069,9 @@ def generate_zotero_cards(
     expected = set()
     for i, (att, ann) in enumerate(anns, 1):
         ann_key = ann["key"]
-        name = f"{_safe_filename(cite_key)}-{ann_key}"
+        name = f"{safe_key}-{ann_key}"
         expected.add(f"{name}.md")
-        path = out_dir / f"{name}.md"
+        path = card_dir / f"{name}.md"
         text = re.sub(r"\s+", " ", ann.get("annotationText") or "").strip()
         comment = _strip_html(ann.get("annotationComment") or "")
         page = (ann.get("annotationPageLabel") or "").strip() or None
@@ -1069,8 +1082,10 @@ def generate_zotero_cards(
         if color in request.color_labels:
             tags.append(request.color_labels[color])
         tags += [t.get("tag") for t in ann.get("tags") or [] if t.get("tag")]
-        fm = {
-            "title": label,
+        fm: Dict[str, Any] = {"title": label}
+        if not profile.is_default:
+            fm["summary"] = text or None
+        fm.update({
             "aliases": [label],
             "citekey": cite_key,
             "zotero_item": src.item_key,
@@ -1081,8 +1096,8 @@ def generate_zotero_cards(
             "annotation_type": ann.get("annotationType"),
             "tags": list(dict.fromkeys(tags)),
             "created": today,
-        }
-        index_entries.append({"name": name, "label": label, "page": page})
+        })
+        index_entries.append({"name": name, "label": label, "page": page, "quote": text})
 
         if path.exists() and not request.force:
             skipped += 1
@@ -1104,34 +1119,38 @@ def generate_zotero_cards(
         else:
             created += 1
 
-    prefix = f"{_safe_filename(cite_key)}-"
+    prefix = f"{safe_key}-"
     orphans = sorted(
-        str(p.resolve()) for p in out_dir.glob(f"{prefix}*.md")
-        if p.name not in expected and p.name != f"{index_name}.md"
+        str(p.resolve()) for p in card_dir.glob(f"{prefix}*.md")
+        if p.name not in expected and p.resolve() != index_path.resolve()
     )
     if orphans:
         warnings.append(f"{len(orphans)} 張卡片在 Zotero 已無對應標注（未刪除，請人工處理）")
 
-    index_path = out_dir / f"{index_name}.md"
-    index_fm = {
-        "title": src.title,
-        "citekey": cite_key,
-        "zotero_item": src.item_key,
-        "authors": _authors(src.item) or None,
-        "year": _year(src.item),
-        "tags": ["lit-index"],
-        "updated": today,
-    }
-    index_path.write_text(index_tpl.render(
-        frontmatter=_frontmatter(index_fm),
-        title=src.title,
-        authors=_authors(src.item),
-        year=_year(src.item),
-        cite_key=cite_key,
-        select_link=f"zotero://select/library/items/{src.item_key}",
-        cards=index_entries,
-    ).strip() + "\n", encoding="utf-8")
+    if profile.is_default:
+        index_fm = {
+            "title": src.title,
+            "citekey": cite_key,
+            "zotero_item": src.item_key,
+            "authors": _authors(src.item) or None,
+            "year": _year(src.item),
+            "tags": ["lit-index"],
+            "updated": today,
+        }
+        index_tpl = _load_template("templates/markdown/zotero_annotation_index.jinja2")
+        index_path.write_text(index_tpl.render(
+            frontmatter=_frontmatter(index_fm),
+            title=src.title,
+            authors=_authors(src.item),
+            year=_year(src.item),
+            cite_key=cite_key,
+            select_link=f"zotero://select/library/items/{src.item_key}",
+            cards=index_entries,
+        ).strip() + "\n", encoding="utf-8")
+    else:
+        _write_main_note(profile, index_path, src, cite_key, index_entries, today, warnings)
 
+    vault = None if profile.is_default else vault_name(profile)
     return ZoteroCardsResult(
         output_dir=str(out_dir.resolve()),
         index_file=str(index_path.resolve()),
@@ -1144,4 +1163,73 @@ def generate_zotero_cards(
         title=src.title,
         orphans=orphans,
         warnings=warnings,
+        profile=profile.name,
+        open_uri=obsidian_open_uri(vault, index_path, vault_root(profile)) if vault else None,
     )
+
+
+CARDS_START = "<!-- claude-lit:cards -->"
+CARDS_END = "<!-- /claude-lit:cards -->"
+_FM_PAT = re.compile(r"\A---\r?\n(.*?)\r?\n---\r?\n", re.DOTALL)
+
+
+def _set_fm_line(fm_text: str, key: str, value: Any) -> str:
+    """改 frontmatter 的單一頂層欄位，其他行（含人寫的欄位與格式）原樣保留。"""
+    line = yaml.safe_dump({key: value}, allow_unicode=True, width=1000).strip()
+    pat = re.compile(rf"^{re.escape(key)}:.*$", re.MULTILINE)
+    if pat.search(fm_text):
+        return pat.sub(lambda _m: line, fm_text, count=1)
+    return fm_text.rstrip("\n") + "\n" + line
+
+
+def _write_main_note(profile, path: Path, src, cite_key: str, entries, today: str,
+                     warnings: List[str]) -> None:
+    """主筆記：不存在就建立；存在則只換標記區的卡片清單與 card_count、updated。"""
+    block = _load_template(profile.cards_block_template).render(cards=entries).strip()
+    if not path.exists():
+        fm: Dict[str, Any] = {
+            "title": src.title,
+            "authors": _authors(src.item) or None,
+            "year": _year(src.item),
+            "doi": src.item.get("DOI") or None,
+            "citekey": cite_key,
+            "zotero_item": src.item_key,
+        }
+        fm.update(profile.main_frontmatter or {})
+        fm.update({"imported_date": today, "updated": today, "card_count": len(entries)})
+        path.write_text(_load_template(profile.main_template).render(
+            frontmatter=_frontmatter(fm),
+            title=src.title,
+            cite_key=cite_key,
+            select_link=f"zotero://select/library/items/{src.item_key}",
+            cards_block=block,
+            cards=entries,
+        ).strip() + "\n", encoding="utf-8")
+        return
+
+    text = path.read_text(encoding="utf-8")
+    start, end = text.find(CARDS_START), text.find(CARDS_END)
+    if start < 0 or end < start:
+        warnings.append(f"主筆記沒有卡片清單標記，未更新：{path}")
+        return
+    new = text[:start] + block + text[end + len(CARDS_END):]
+    m = _FM_PAT.match(new)
+    if m:
+        fm_text = _set_fm_line(m.group(1), "card_count", len(entries))
+        fm_text = _set_fm_line(fm_text, "updated", today)
+        new = new[:m.start(1)] + fm_text + new[m.end(1):]
+    if new != text:
+        path.write_text(new, encoding="utf-8")
+
+
+def obsidian_open_uri(vault: str, note: Path, vault_root: Optional[str]) -> str:
+    """obsidian://open 連結；file 為主筆記相對於 vault 根目錄的路徑（無法判定時用檔名）。"""
+    from urllib.parse import quote
+
+    rel = note.name
+    if vault_root:
+        try:
+            rel = note.resolve().relative_to(Path(vault_root).resolve()).as_posix()
+        except ValueError:
+            pass
+    return f"obsidian://open?vault={quote(vault)}&file={quote(rel)}"

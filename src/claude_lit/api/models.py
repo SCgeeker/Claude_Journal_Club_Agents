@@ -209,6 +209,7 @@ class ZoteroCardsRequest(BaseModel):
     colors: Optional[List[str]] = None  # 只取這些顏色（名稱如 yellow 或 hex）；None = 全部
     color_labels: Dict[str, str] = {}   # 顏色 → 語意標籤，如 {"yellow": "claim"}
     force: bool = False                 # 覆寫已存在的卡片（預設保留人已編輯的檔案）
+    profile: Optional[str] = None       # vault 輸出 profile（config/vault_profiles.yaml）；None = default
 
 
 class ZoteroCardsResult(BaseModel):
@@ -223,6 +224,8 @@ class ZoteroCardsResult(BaseModel):
     title: str = ""
     orphans: List[str] = []  # 目錄中有、但 Zotero 已無對應標注的卡片
     warnings: List[str] = []
+    profile: str = "default"
+    open_uri: Optional[str] = None  # obsidian:// 連結（profile 設有 vault 名稱時）
 
 
 class ProviderStatus(BaseModel):

@@ -7,6 +7,7 @@
 """
 
 import argparse
+import contextlib
 import subprocess
 import sys
 from pathlib import Path
@@ -28,6 +29,7 @@ from claude_lit.api import (
     list_options,
 )
 from claude_lit.api.progress import ProgressEvent
+from claude_lit.cli import script_io
 from claude_lit.utils.prompt_loader import load_custom_requirements
 from claude_lit.utils.config_loader import load_env_file, get_ollama_url
 from claude_lit.utils.logger import logger
@@ -52,6 +54,54 @@ _STAGE_ICONS = {
 def _print_progress(event: ProgressEvent):
     icon = _STAGE_ICONS.get(event.stage, '⏳')
     print(f"{icon} {event.message}")
+
+
+def _slide_request(args, custom_requirements, *, pdf_arg=None, content=None) -> SlideRequest:
+    return SlideRequest(
+        topic=args.topic,
+        pdf=pdf_arg,
+        url=args.url,
+        from_kb=args.from_kb,
+        zotero_item=args.zotero,
+        zotero_note=args.zotero_note,
+        content=content,
+        style=args.style,
+        detail=args.detail,
+        language=args.language,
+        slide_count=args.slides,
+        output_format=args.format,
+        output_path=args.output,
+        provider=args.llm_provider,
+        model=args.model,
+        selection_strategy=args.selection_strategy,
+        custom_requirements=custom_requirements,
+    )
+
+
+def _run_json(args) -> int:
+    """--json：給 Zotero 腳本用，只支援 --zotero 來源；stdout 只輸出一行結果 JSON。"""
+    if not args.zotero:
+        return script_io.usage_error("slides", "--json 需要搭配 --zotero")
+    if args.pdf or args.url or args.from_kb or args.analyze_first:
+        return script_io.usage_error("slides", "--zotero 不能與 --pdf / --url / --from-kb / --analyze-first 同時使用")
+
+    def run(item):
+        with contextlib.redirect_stdout(sys.stderr):
+            custom = None
+            if not args.no_custom:
+                custom = load_custom_requirements(
+                    custom_arg=args.custom, custom_file_arg=args.custom_file,
+                    default_file='config/custom_slides.md', verbose=False,
+                )
+            elif args.custom:
+                custom = args.custom
+            result = generate_slides(
+                _slide_request(args, custom, pdf_arg=None),
+                progress=_print_progress, api_key=args.api_key, ollama_url=args.ollama_url,
+            )
+        return result.model_dump(mode="json", exclude={"preview"})
+
+    return script_io.run_json("slides", [args.zotero], run)
 
 
 def print_available_options():
@@ -106,7 +156,7 @@ def _analyze_first_content(pdf_path: Path) -> str:
     return None  # None → API 層自行從 PDF 抽取
 
 
-def main():
+def main(argv=None):
     # 載入環境變數配置
     load_env_file()
 
@@ -167,10 +217,18 @@ def main():
                        choices=['balanced', 'quality_first', 'cost_first', 'speed_first'],
                        help='模型選擇策略（預設：balanced）')
     parser.add_argument('--usage-report', action='store_true', help='生成使用報告（每日和週報）')
+    parser.add_argument('--json', action='store_true',
+                        help='stdout 只輸出一行結果 JSON（給 Zotero 腳本用；需 --zotero）')
 
-    args = parser.parse_args()
+    args, code = script_io.parse_or_json(parser, argv, "slides")
+    if code is not None:
+        return code
     if args.zotero_note and not args.zotero:
+        if args.json:
+            return script_io.usage_error("slides", "--zotero-note 需要搭配 --zotero")
         parser.error('--zotero-note 需要搭配 --zotero')
+    if args.json:
+        return _run_json(args)
     logger.info(f"Started slides generation. Topic: {args.topic}, PDF: {args.pdf}, KB: {args.from_kb}")
 
     if args.list_options:
@@ -250,25 +308,7 @@ def main():
             if content is not None:
                 pdf_arg = None  # 已有結構化內容，不需再抽取 PDF
 
-        request = SlideRequest(
-            topic=args.topic,
-            pdf=pdf_arg,
-            url=args.url,
-            from_kb=args.from_kb,
-            zotero_item=args.zotero,
-            zotero_note=args.zotero_note,
-            content=content,
-            style=args.style,
-            detail=args.detail,
-            language=args.language,
-            slide_count=args.slides,
-            output_format=args.format,
-            output_path=args.output,
-            provider=args.llm_provider,
-            model=args.model,
-            selection_strategy=args.selection_strategy,
-            custom_requirements=custom_requirements,
-        )
+        request = _slide_request(args, custom_requirements, pdf_arg=pdf_arg, content=content)
 
         result = generate_slides(
             request,

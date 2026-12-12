@@ -1,0 +1,10 @@
+<!-- claude-lit:cards -->
+{% for c in cards %}
+### {{ loop.index }}. [{{ c.label }}](cards/{{ c.name }}.md)
+- **ID**: `{{ c.name }}`
+- **核心**: "{{ c.quote }}"
+{% if c.page %}- **頁碼**: p. {{ c.page }}
+{% endif %}
+
+{% endfor %}
+<!-- /claude-lit:cards -->
