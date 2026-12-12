@@ -2,13 +2,8 @@
 
 尚未成案的項目。成案時另開 `openspec/changes/<name>/`，並從這裡移除。
 
-- [ ] **供應商錯誤被最後備援蓋掉**：多個 LLM 供應商依序失敗時，只顯示最後一個的錯誤，看不到真正原因（例：主要供應商額度用盡，畫面卻顯示備援模型已停用）。應列出每個供應商各自的錯誤。
-- [ ] **NVIDIA 預設模型已停用**：`meta/llama-3.1-8b-instruct` 自 2026-08-26 起回傳 410。需更換預設模型，並同步更新文件。
-- [ ] **Zotero 筆記的 LaTeX 不會自動轉成數學式**：簡報寫回 Zotero 子筆記後，算式仍是 LaTeX 原始碼，須手動轉換。
-- [ ] **未定稿警告的缺口**（2026-12-12 以可讀 PDF 2,286 份核對：判定 118 份，其中 116 份正確）：
-  - 誤報 2 份：參考文獻提到 bioRxiv／medRxiv preprint。改為比對浮水印完整字樣（`biorxivpreprintdoi`、`medrxivpreprintdoi`、`notcertifiedbypeerreview`）。
-  - 漏掉 20 份「未經同儕審查」標示（如 `This paper has not been peer reviewed`、PeerJ Preprints、Preprints.org）；PR #6 的規則表未列此類。
-  - 漏掉舊式 arXiv 編號（如 `arXiv:cmp-lg/9805006v1`）2 份，以及第 2 頁起才出現「Accepted Manuscript」的 2 份。
-- [ ] **版面判定的已知退步**：右欄多為小字參考文獻的雙欄頁會被判為單欄，且沒有警告；部分期刊首頁（文章資訊與摘要並排）無法可靠判定，目前只發警告。
+- [ ] **`slides --pdf` 與 `zettel` 仍用舊的抽字程式**：版面感知抽取只用在 Zotero 流程。雙欄論文的左右欄會交錯，卡片引文因此對不回原文而被抹除（2026-12-13 以 Rastle-2023 實測：11 張抹除 10 張；單欄的 Beller-2025 抹除 4 張）。應改用同一套抽取。
+- [ ] **期刊首頁的版面判定**：文章資訊與摘要並排的首頁，部分無法可靠判定，目前只發警告。
+- [ ] **未定稿警告仍漏的寫法**：`This preprint has been peer reviewed, but not copyedited by the journal`（全庫 1 份，Gehlbach-2021）。
 
-已完成：PDF 版面抽取 → `changes/archive/`（layout-aware-extraction）、Zotero 右鍵動作（add-zotero-actions-trigger）、右鍵動作匯入檔（add-zotero-actions-installer）
+已完成：PDF 版面抽取 → `changes/archive/`（layout-aware-extraction）、Zotero 右鍵動作（add-zotero-actions-trigger）、右鍵動作匯入檔（add-zotero-actions-installer）、既有問題修正（fix-zotero-backlog）

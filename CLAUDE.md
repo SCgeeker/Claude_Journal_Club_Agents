@@ -104,7 +104,7 @@ uv run mcp-server --transport http --port 8765     # Streamable HTTP
 | **Anthropic** | claude-haiku-4-5 | 快速低成本 |
 | **OpenAI** | gpt-4o-mini | 通用 |
 | **Ollama** | llama3.2 | 本地運行 |
-| **NVIDIA NIM** | meta/llama-3.1-8b-instruct（預設） | `--llm-provider nvidia`；大模型經 `NVIDIA_SLIDES_MODEL`/`NVIDIA_ZETTEL_MODEL` 或 `--model` 覆寫（如 nemotron-3-super-120b-a12b）。原 253b/qwen-thinking 已失效 |
+| **NVIDIA NIM** | nvidia/nemotron-3-ultra-550b-a55b（預設） | `--llm-provider nvidia`；可經 `NVIDIA_SLIDES_MODEL`/`NVIDIA_ZETTEL_MODEL` 或 `--model` 覆寫。NVIDIA 會定期停用模型（llama-3.1-8b、nemotron-3-super 已 410），預設值集中於 `slide_maker._NVIDIA_DEFAULT_MODEL` |
 
 ---
 

@@ -11,13 +11,13 @@ from jinja2 import Template
 from pydantic import BaseModel
 
 from claude_lit.generators import SlideMaker
+from claude_lit.generators.slide_maker import _NVIDIA_DEFAULT_MODEL
 from claude_lit.resource_loader import resolve_resource
 
 from .errors import ProviderUnavailableError
 from .providers import list_options
 
-# guide 為短問答，NVIDIA 用輕量模型（不用 253B）
-_NVIDIA_GUIDE_MODEL = "meta/llama-3.1-8b-instruct"
+_NVIDIA_GUIDE_MODEL = _NVIDIA_DEFAULT_MODEL
 
 
 class GuideResult(BaseModel):
@@ -64,7 +64,7 @@ def suggest_command(
         f"只建議指令，不要自己執行。"
     )
 
-    # guide 短問答：NVIDIA 未指定 model 時用輕量模型
+    # guide 短問答：NVIDIA 未指定 model 時用預設模型（不看 NVIDIA_SLIDES_MODEL）
     effective_model = model
     if provider == "nvidia" and not effective_model:
         effective_model = _NVIDIA_GUIDE_MODEL

@@ -60,9 +60,9 @@ Put any provider's API key in `.env`:
 | Anthropic Claude | `ANTHROPIC_API_KEY` | claude-haiku-4-5 |
 | OpenAI | `OPENAI_API_KEY` | gpt-4o-mini |
 | Ollama (local) | `OLLAMA_URL` | llama3.2 |
-| NVIDIA NIM | `NVIDIA_API_KEY` | meta/llama-3.1-8b-instruct (default, verified stable) |
+| NVIDIA NIM | `NVIDIA_API_KEY` | nvidia/nemotron-3-ultra-550b-a55b (default, verified 2026-12-13) |
 
-`--llm-provider auto` picks an available one. NVIDIA NIM (OpenAI-compatible) is enabled with `--llm-provider nvidia`; it defaults to the verified-stable 8B instruct model. Larger models can be set via `NVIDIA_SLIDES_MODEL` / `NVIDIA_ZETTEL_MODEL` or `--model`.
+`--llm-provider auto` picks an available one. NVIDIA NIM (OpenAI-compatible) is enabled with `--llm-provider nvidia`; NVIDIA retires models regularly; on a 410 error, pick another one via `NVIDIA_SLIDES_MODEL` / `NVIDIA_ZETTEL_MODEL` or `--model`.
 
 ## CLI Commands
 

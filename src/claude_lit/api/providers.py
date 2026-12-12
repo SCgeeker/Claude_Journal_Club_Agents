@@ -11,6 +11,8 @@ from typing import Tuple
 
 import requests
 
+from claude_lit.generators.slide_maker import _NVIDIA_DEFAULT_MODEL
+
 from .models import OptionCatalog, ProviderReport, ProviderStatus
 from .prompts import _load_styles_config
 
@@ -18,9 +20,9 @@ from .prompts import _load_styles_config
 # 偵測用的預設 Gemini 模型；可經 GOOGLE_MODEL 環境變數覆寫，避免模型下架時需改碼
 DEFAULT_GEMINI_MODEL = "gemini-2.5-flash"
 
-# NVIDIA NIM（OpenAI 相容）；偵測用輕量模型，可經 NVIDIA_TEST_MODEL 覆寫
+# NVIDIA NIM（OpenAI 相容）；偵測用生成的預設模型，可經 NVIDIA_TEST_MODEL 覆寫
 NVIDIA_BASE_URL = "https://integrate.api.nvidia.com/v1"
-DEFAULT_NVIDIA_TEST_MODEL = "meta/llama-3.1-8b-instruct"
+DEFAULT_NVIDIA_TEST_MODEL = _NVIDIA_DEFAULT_MODEL
 
 
 def _check_google() -> Tuple[bool, str]:

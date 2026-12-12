@@ -25,9 +25,9 @@ TBD - created by archiving change add-guide-cli. Update Purpose after archive.
 - **WHEN** 指定的供應商無法呼叫（金鑰未設定或連線失敗）
 - **THEN** 拋出 `ProviderUnavailableError`，`hint` 提示執行 `uv run setup`
 
-#### Scenario: NVIDIA 問答用輕量模型
+#### Scenario: NVIDIA 問答用預設模型
 - **WHEN** 以 `provider="nvidia"` 且未指定 model 呼叫 `suggest_command`
-- **THEN** 實際使用的模型為輕量模型（`meta/llama-3.1-8b-instruct`），而非 253B 大模型
+- **THEN** 實際使用的模型為 provider-setup 定義的 NVIDIA 預設模型
 
 ### Requirement: guide CLI 入口
 系統 SHALL 提供 `uv run guide` 命令。無需求參數時 MUST 印出 `build_usage_guide()` 的內容；帶需求參數時 MUST 以 `suggest_command` 回覆建議指令。CLI MUST 在非 UTF-8 終端重設 stdout 編碼（Windows 相容）。

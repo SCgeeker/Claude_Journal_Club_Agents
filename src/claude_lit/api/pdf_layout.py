@@ -404,6 +404,23 @@ def body_font_size(words: Sequence[Dict[str, Any]]) -> Optional[float]:
     return max(sizes, key=lambda k: sizes[k]) if sizes else None
 
 
+def _gutters_with_small_text(
+    body: Sequence[Dict[str, Any]], main: Sequence[Dict[str, Any]], width: float, x0: float
+) -> List[float]:
+    """正文字級的詞判不出分欄時，納入小字再判一次（例：右欄全是小字參考文獻）。
+
+    只在正文字級的詞幾乎都不跨過欄間時採用。單欄頁的正文會橫跨該處，
+    所以圖內小字的排列不會使單欄頁被切開。
+    """
+    gutters, _ = find_gutters(body, width, x0)
+    if not gutters or not main:
+        return []
+    every = _Narrow([f for row in group_rows(main) for f in split_fragments(row)])  # 含寬片段
+    if any(every.cross(g) > _GUTTER_CROSS_MAX * every.n for g in gutters):
+        return []
+    return gutters
+
+
 def analyze_page(
     words: Sequence[Dict[str, Any]], page_bbox: BBox, *, page_index: int = 0, n_pages: int = 1,
     after_cover: bool = False,
@@ -462,6 +479,9 @@ def analyze_page(
     if size is not None:
         main = [w for w in body if round(_h(w) * 2) / 2 >= size - _SMALL_FONT_DELTA]
     gutters, ambiguous = find_gutters(main, width, px0)
+    if not gutters and len(main) < len(body):
+        gutters = _gutters_with_small_text(body, main, width, px0)
+        ambiguous = ambiguous and not gutters
     layout.ambiguous = ambiguous
     if not gutters:
         layout.regions = [Region("full", page_bbox)]
@@ -658,13 +678,21 @@ _DRAFT_RULES = [
     ("Article in Press／校樣", "這是 Article in Press／校樣稿件，請改用正式出版的 PDF",
      [r"articleinpress", r"uncorrectedproof", r"correctedproof"], 2, False),
     ("bioRxiv／medRxiv preprint", "這是 bioRxiv／medRxiv preprint，若已正式出版請改用正式版 PDF",
-     [r"biorxivpreprint", r"medrxivpreprint", r"notcertifiedbypeerreview"], 2, False),
+     # 用浮水印的完整字樣：參考文獻也會寫「bioRxiv preprint」
+     [r"biorxivpreprintdoi", r"medrxivpreprintdoi", r"notcertifiedbypeerreview"], 2, False),
     ("Author Manuscript", "這是 Author Manuscript（PMC）稿件，請改用正式出版的 PDF",
      [r"authormanuscript", r"nihpublicaccess"], 2, True),
     ("arXiv preprint", "這是 arXiv preprint，若已正式出版請改用正式版 PDF",
-     [r"arxiv:\d{4}\.\d{4,5}v\d+"], 0, True),
+     # 後者為 2007 年以前的編號，如 cmp-lg/9805006v1
+     [r"arxiv:\d{4}\.\d{4,5}v\d+", r"arxiv:[a-z][a-z\-]*(?:\.[a-z]{2})?/\d{7}v\d+"], 0, True),
     ("Accepted Manuscript", "這是 Accepted Manuscript 稿件，請改用正式出版的 PDF",
-     [r"acceptedmanuscript"], 0, True),
+     # 排除期刊授權聲明「the posting of the Accepted Manuscript in a repository」
+     [r"acceptedmanuscript(?!inarepository)"], 2, True),
+    # 只看首頁：內文討論開放科學時也會提到未經審查的稿件
+    ("未經同儕審查的 preprint", "這是未經同儕審查的 preprint，若已正式出版請改用正式版 PDF",
+     [r"not(?:yet)?(?:been)?(?:yet)?peer-?reviewed",
+      r"(?:yettoundergo|notundergone|notyetundergone)peer-?review",
+      r"peerjpreprints\|https", r"preprints\(www\.preprints\.org\)\|"], 0, True),
 ]
 # 授權聲明中的「any Author Accepted Manuscript (AAM) version」不是稿件標示
 _AAM_LICENSE = re.compile(r"anyauthoracceptedmanuscript\(?aam\)?(version)?")

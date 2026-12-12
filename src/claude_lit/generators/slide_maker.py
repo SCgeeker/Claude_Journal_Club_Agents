@@ -84,11 +84,13 @@ except ImportError:
 NVIDIA_BASE_URL = "https://integrate.api.nvidia.com/v1"
 
 
-# NVIDIA 預設模型：用實測穩定可用、content 結構完整的 8b instruct。
-# 原大模型 nemotron-ultra-253b（404）與 qwen3-next-thinking（410 Gone）已失效；
-# 大型 instruct 模型在此 endpoint 不是逾時就是連線不穩，reasoning 模型的 content 又不穩定。
-# 進階使用者可經 NVIDIA_SLIDES_MODEL / NVIDIA_ZETTEL_MODEL 覆寫成大模型（如 nemotron-3-super-120b-a12b）。
-_NVIDIA_DEFAULT_MODEL = "meta/llama-3.1-8b-instruct"
+# NVIDIA 預設模型（2026-12-13 實測：中文投影片格式完整、約 15 秒、content 有內容）。
+# NVIDIA 會定期停用模型（llama-3.1-8b、nemotron-3-super-120b 等均已 410 Gone），換模型時只改這裡。
+# 使用者可經 NVIDIA_SLIDES_MODEL / NVIDIA_ZETTEL_MODEL 或 --model 覆寫。
+_NVIDIA_DEFAULT_MODEL = "nvidia/nemotron-3-ultra-550b-a55b"
+
+# 全部供應商失敗時，每個供應商的錯誤最多顯示的字元數
+_MAX_PROVIDER_ERROR = 300
 
 
 def _nvidia_default_model(task_type: Optional[str]) -> str:
@@ -471,7 +473,7 @@ class SlideMaker:
                 fallback_chain.append(p)
 
         # 嘗試調用LLM（帶fallback）
-        last_error = None
+        errors: List[str] = []
         for attempt_provider in fallback_chain:
             start_time = time.time()
             try:
@@ -535,7 +537,10 @@ class SlideMaker:
                         error_message=str(e)
                     )
 
-                last_error = e
+                reason = " ".join(str(e).split()) or type(e).__name__
+                if len(reason) > _MAX_PROVIDER_ERROR:
+                    reason = reason[:_MAX_PROVIDER_ERROR] + "…"
+                errors.append(f"{attempt_provider}：{reason}")
                 if len(fallback_chain) > 1:
                     logger.info(f"⚠️  {attempt_provider} 失敗：{str(e)}")
                     if attempt_provider != fallback_chain[-1]:
@@ -543,7 +548,7 @@ class SlideMaker:
                 continue
 
         # 所有provider都失敗
-        raise RuntimeError(f"所有LLM提供者都失敗。最後錯誤：{last_error}")
+        raise RuntimeError("所有LLM提供者都失敗。" + "；".join(f"[{i}] {m}" for i, m in enumerate(errors, 1)))
 
     def call_ollama(self,
                    prompt: str,
@@ -803,7 +808,7 @@ class SlideMaker:
 
     def call_nvidia(self,
                    prompt: str,
-                   model: str = "meta/llama-3.1-8b-instruct",
+                   model: str = _NVIDIA_DEFAULT_MODEL,
                    timeout: int = 300,
                    max_tokens: int = 4096) -> str:
         """
@@ -811,17 +816,15 @@ class SlideMaker:
 
         Args:
             prompt: 提示詞
-            model: 模型名稱（預設 meta/llama-3.1-8b-instruct）
+            model: 模型名稱（預設 _NVIDIA_DEFAULT_MODEL）
             timeout: 超時時間（秒）
             max_tokens: 最大生成 tokens 數（默認 4096）
 
         Returns:
             生成的內容（reasoning 模型 content 為空時 fallback reasoning_content）
 
-        實測可用的模型範例：
-            - meta/llama-3.1-8b-instruct（預設；快速、content 結構穩定）
-            - nvidia/nemotron-3-super-120b-a12b（大模型；reasoning 型，需 content/reasoning fallback）
-        注意：nemotron-ultra-253b（404）與 qwen3-next-thinking（410）已失效，勿使用。
+        可用模型會變動，現況見 https://integrate.api.nvidia.com/v1/models
+        （列在清單中的模型也可能無法呼叫，換預設模型前請先實測）。
         """
         api_key = os.getenv('NVIDIA_API_KEY')
         if not api_key:
@@ -842,7 +845,7 @@ class SlideMaker:
             response = requests.post(url, headers=headers, json=data, timeout=timeout)
             response.raise_for_status()
             message = response.json()['choices'][0]['message']
-            # reasoning 模型（如 nemotron-3-super）content 可能為空、答案在 reasoning_content；
+            # reasoning 模型（如 nemotron-3 系列）content 可能為空、答案在 reasoning_content；
             # content 有實質內容時優先用它（不混入思考過程），否則 fallback reasoning_content。
             content = message.get('content')
             if content and content.strip():
@@ -853,6 +856,13 @@ class SlideMaker:
             raise RuntimeError("NVIDIA NIM 回應無可用內容（content 與 reasoning_content 皆空）")
         except requests.exceptions.Timeout:
             raise RuntimeError(f"NVIDIA NIM API call timeout after {timeout}s")
+        except requests.exceptions.HTTPError as e:
+            if e.response is not None and e.response.status_code in (404, 410):
+                raise RuntimeError(
+                    f"NVIDIA 模型 {model} 已停用或無法使用（HTTP {e.response.status_code}）；"
+                    "請以 --model 或 NVIDIA_SLIDES_MODEL／NVIDIA_ZETTEL_MODEL 指定其他模型"
+                )
+            raise RuntimeError(f"NVIDIA NIM API call failed: {e}")
         except requests.exceptions.RequestException as e:
             raise RuntimeError(f"NVIDIA NIM API call failed: {e}")
         except (KeyError, IndexError) as e:

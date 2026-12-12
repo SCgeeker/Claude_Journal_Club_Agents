@@ -1317,6 +1317,17 @@ class TestDraftWarnings:
         (["authormanuscript", "body"], "Author Manuscript"),
         (["arxiv:2401.01234v2[cs.cl]12jan2024", "body"], "arXiv preprint"),
         (["thisisanacceptedmanuscriptof", "body"], "Accepted Manuscript"),
+        # 第 2 頁起才出現的頁尾標示
+        (["title", "1acceptedmanuscript", "2acceptedmanuscript"], "Accepted Manuscript"),
+        # 舊式 arXiv 編號
+        (["arxiv:cmp-lg/9805006v111may1998", "body"], "arXiv preprint"),
+        (["arxiv:math.gt/0309136v2", "body"], "arXiv preprint"),
+        (["thispaperhasnotbeenpeerreviewed.", "body"], "未經同儕審查的 preprint"),
+        (["hasnotbeenpeer-reviewedorsubmittedtoajournal", "body"], "未經同儕審查的 preprint"),
+        (["underreviewandisyettoundergopeerreview)", "body"], "未經同儕審查的 preprint"),
+        (["apre-printandhasnotundergonepeerreview", "body"], "未經同儕審查的 preprint"),
+        (["peerjpreprints|https://doi.org/10.7287/peerj.preprints.2064v1", "body"], "未經同儕審查的 preprint"),
+        (["preprints(www.preprints.org)|notpeer-reviewed|posted:23august2016", "body"], "未經同儕審查的 preprint"),
     ])
     def test_detect(self, sigs, kind):
         assert pdf_layout.detect_draft(sigs)[0] == kind
@@ -1324,7 +1335,14 @@ class TestDraftWarnings:
     @pytest.mark.parametrize("sigs", [
         ["acceptedarticleonce", "body"],  # 只出現一頁
         ["appliestoanyauthoracceptedmanuscript(aam)versionarisingfromthissubmission", "body"],
-        ["arxiv:2401.01234v2", "body", "body"][1:],  # 非首頁
+        ["body", "arxiv:2401.01234v2", "body"],  # 非首頁
+        # 參考文獻引用 bioRxiv／medRxiv／PeerJ preprint
+        ["body", "smithj.(2020).title.biorxivpreprint.https://doi.org/10.1101/1", "leek.medrxivpreprint."],
+        ["body", "heathersj.(2018).sprite.peerjpreprints6:e26968v1", "brownn.peerjpreprints4:e2064v1"],
+        # 內文討論未經審查的稿件
+        ["body", "peer-reviewedand/ornotpeer-reviewedpre-prints", "notpeer-reviewed"],
+        # 期刊授權聲明允許存放 accepted manuscript
+        ["body", "thepostingoftheacceptedmanuscriptinarepository", "postingoftheacceptedmanuscriptinarepository"],
     ])
     def test_not_draft(self, sigs):
         assert pdf_layout.detect_draft(sigs) is None
@@ -1353,3 +1371,15 @@ class TestDraftWarnings:
         res = zmod.extract_pdf(pdf)
         assert "expressly forbidden" not in res.text
         assert [lay.cover for lay in res.layouts] == [True, True, False]
+
+
+def test_small_font_references_fill_right_column(tmp_path):
+    """左欄正文、右欄全是小字參考文獻：仍是雙欄，左右欄不得逐行交錯（實例 Rastle-2023 第 2 頁）。"""
+    left = [(60, 740 - i * 12, t, 9) for i, t in enumerate(_wrap_words(LEFT + " " + LEFT, 48))]
+    right = [(320, 740 - i * 9, t, 7) for i, t in enumerate(_wrap_words(RIGHT + " " + RIGHT, 60))]
+    pdf = tmp_path / "refs.pdf"
+    _make_pdf(pdf, [left + right])
+    res = zmod.extract_pdf(pdf)
+    assert res.layouts[0].columns == 2
+    assert " ".join(LEFT.split()) in " ".join(res.text.split())
+    assert " ".join(RIGHT.split()) in " ".join(res.text.split())

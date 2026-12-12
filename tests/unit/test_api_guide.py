@@ -64,12 +64,11 @@ class TestSuggestCommand:
         with pytest.raises(ProviderUnavailableError):
             suggest_command("需求", provider="nvidia")
 
-    def test_nvidia_defaults_to_light_model(self, monkeypatch):
+    def test_nvidia_default_model(self, monkeypatch):
         capture = {}
         self._mock_call_llm(monkeypatch, capture)
         suggest_command("需求", provider="nvidia")
-        # guide 問答不用 253B，預設輕量 8b
-        assert capture["kwargs"].get("model") == "meta/llama-3.1-8b-instruct"
+        assert capture["kwargs"].get("model") == "nvidia/nemotron-3-ultra-550b-a55b"
 
     def test_explicit_model_preserved(self, monkeypatch):
         capture = {}

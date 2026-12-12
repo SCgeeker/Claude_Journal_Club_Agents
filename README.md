@@ -63,9 +63,9 @@ uv run zettel --pdf paper.pdf --no-ground                  # 關閉逐字回溯�
 | Anthropic Claude | `ANTHROPIC_API_KEY` | claude-haiku-4-5 |
 | OpenAI | `OPENAI_API_KEY` | gpt-4o-mini |
 | Ollama（本地） | `OLLAMA_URL` | llama3.2 |
-| NVIDIA NIM | `NVIDIA_API_KEY` | meta/llama-3.1-8b-instruct（預設，實測穩定） |
+| NVIDIA NIM | `NVIDIA_API_KEY` | nvidia/nemotron-3-ultra-550b-a55b（預設，2026-12-13 實測可用） |
 
-`--llm-provider auto` 自動選可用者。NVIDIA NIM（OpenAI 相容）以 `--llm-provider nvidia` 啟用，預設用實測穩定的 8b instruct；大模型可經 `NVIDIA_SLIDES_MODEL` / `NVIDIA_ZETTEL_MODEL` 或 `--model` 覆寫。
+`--llm-provider auto` 自動選可用者。NVIDIA NIM（OpenAI 相容）以 `--llm-provider nvidia` 啟用，NVIDIA 會定期停用模型，出現 410 時可經 `NVIDIA_SLIDES_MODEL` / `NVIDIA_ZETTEL_MODEL` 或 `--model` 改用其他模型。
 
 ## CLI 指令總覽
 
