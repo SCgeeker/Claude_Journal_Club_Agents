@@ -22,14 +22,14 @@ ACT 結構（`ACT/0️⃣Annotation/{citekey}/{citekey}.md` + `cards/`，主筆�
    stdout 最後一行為結果 JSON（`ok`、`action`、計數、路徑、`warnings`；失敗時 `error`、`hint`）。
    結束碼 0 成功、1 錯誤、2 參數錯誤。`cards` 接受多個 ITEM。
 5. **防重複與紀錄**：同一書目同一動作以鎖檔防重複執行；每次執行寫一行到 `output/logs/zotero-actions.log`。
-6. **Actions & Tags 腳本**：`integrations/zotero-actions/` 附四個動作的腳本與安裝說明。
+6. **Actions & Tags 腳本**：`scripts/zotero-actions/` 附四個動作的腳本與安裝說明。
 
 ## Impact
 
 - 修改：`api/zotero.py`（`generate_zotero_cards`）、`api/models`（request/result 欄位）、`cli/zotero_lit.py`、
   `cli/slides.py`、`mcp_server/server.py`
 - 新增：`resources/config/vault_profiles.yaml`、`resources/templates/markdown/zotero_act_*.jinja2`、
-  `integrations/zotero-actions/`
+  `scripts/zotero-actions/`
 - 相容：未指定 `--profile` 時輸出與現行完全相同；不加 `--json` 時 CLI 輸出不變。
 - 不含：薄外掛、候選轉原生畫線、`closeTab` 自動觸發。
 - 風險：ProgramVerse 的實際結構以 ACT_base 為範本推定，需筆電實測確認（tasks 的 T10）。

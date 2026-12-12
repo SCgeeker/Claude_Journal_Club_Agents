@@ -76,6 +76,7 @@ Put any provider's API key in `.env`:
 | `uv run slides --zotero ITEM --zotero-note` | Take the PDF from Zotero and save the slide summary as a Zotero note on that item |
 | `uv run zotero-lit highlights ITEM --note` | Highlight suggestions (verified verbatim against the PDF), saved as a Zotero note for the reader |
 | `uv run zotero-lit cards ITEM --out <vault inbox>` | Turn your Zotero reader highlights and comments into Markdown cards |
+| `uv run zotero-lit cards ITEM... --profile act` | Write cards straight into the vault's ACT layout (`{citekey}/{citekey}.md` + `cards/`) |
 | `uv run mcp-server` | Start the MCP server (stdio; `--transport http` for Streamable HTTP) |
 
 Full options: run `uv run <command> --help`, or `uv run guide` to print every option and style; behavior specs live in `openspec/`.
@@ -91,6 +92,10 @@ Highlight and comment in the Zotero reader first, then turn the annotations into
 PDF extraction infers the layout from page geometry: single, two and three columns are supported, full-width blocks such as the title and abstract come first, and body text flows around mid-page full-width figures. Publisher cover pages, download watermarks and manuscript line numbers are kept out of the body text. Pages whose layout cannot be determined reliably are listed in the warnings. Only PDFs with copyable text are supported: scanned PDFs (including those with an OCR text layer) are rejected with an error; watermarked drafts (Accepted Article, preprints, etc.) are processed with a warning suggesting the published version. `scripts/eval_layout.py` measures extraction quality on your own Zotero library (journal PDFs stay out of version control).
 
 Setup: Zotero Settings → Advanced → enable "Allow other applications on this computer to communicate with Zotero". Writing notes needs a key: on Zotero 10+ run `uv run zotero-lit auth`; on older versions set `ZOTERO_API_KEY` + `ZOTERO_LIBRARY_ID` (see `.env.example`). Citekey order: Zotero's native field → `Citation Key:` in Extra → Better BibTeX → `Author-Year`. Card and index templates live in `templates/markdown/zotero_annotation_*.jinja2`.
+
+**Vault profiles**: `--profile act` uses `config/vault_profiles.yaml` to write cards into ProgramVerse's ACT layout (path from `PROGRAMVERSE_DIR` in `.env`): a main note `{citekey}/{citekey}.md` with `concept/anno`, `conn`, `geared` and `card_count`, cards under `cards/`, and the verbatim quote as `summary` in each card's frontmatter. Re-runs update only the card list between markers and `card_count`; fields and text you wrote stay untouched. An `ideaverse` profile writes to the `+/` inbox.
+
+**Run from a Zotero right-click**: `--json` makes stdout a single line of JSON (`slides`, `zotero-lit highlights`, `zotero-lit cards`), for scripts in the Actions & Tags plugin. Scripts and setup: [`scripts/zotero-actions/`](scripts/zotero-actions/README.md).
 
 ## MCP Server
 
