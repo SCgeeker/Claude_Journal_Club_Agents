@@ -235,16 +235,19 @@ async def zotero_annotation_cards(
     colors: Optional[list[str]] = None,
     color_labels: Optional[dict[str, str]] = None,
     force: bool = False,
+    profile: Optional[str] = None,
     ctx: Context = None,
 ) -> ZoteroCardsResult:
     """把 Zotero reader 的畫線與筆記轉成 Markdown 卡片（每條標注一張，不經 LLM 改寫原文）。
 
     卡片含逐字引文、頁碼、回跳 Zotero reader 的連結與使用者筆記；citekey 自動取自
     Zotero / Better BibTeX。已存在的卡片預設保留（force=True 才覆寫）。
+    profile 指定 vault 輸出結構（如 act：{citekey}/{citekey}.md + cards/，見 config/vault_profiles.yaml）；
+    未指定時沿用舊格式。
     """
     kwargs = dict(
         zotero_item=zotero_item, output_dir=output_dir, cite_key=cite_key,
-        colors=colors, color_labels=color_labels or {}, force=force,
+        colors=colors, color_labels=color_labels or {}, force=force, profile=profile,
     )
     if annotation_types:
         kwargs["annotation_types"] = annotation_types

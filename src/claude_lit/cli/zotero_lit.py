@@ -4,7 +4,9 @@
 
     uv run zotero-lit auth                       # Zotero 10+：申請 local API 寫入金鑰
     uv run zotero-lit highlights ITEM [--note]   # 畫線候選提示（可存成 Zotero 筆記）
-    uv run zotero-lit cards ITEM [--out DIR]     # Zotero 畫線 → Markdown 卡片
+    uv run zotero-lit cards ITEM... [--out DIR] [--profile act]   # Zotero 畫線 → Markdown 卡片
+
+加 --json 時進度寫到 stderr，stdout 只輸出一行結果 JSON（給 Zotero Actions & Tags 腳本用）。
 
 ITEM 可為 Zotero item key（8 碼）、zotero://select 連結或 citekey。
 簡報摘要回寫 Zotero 筆記用：uv run slides --zotero ITEM --zotero-note
@@ -29,6 +31,8 @@ from claude_lit.api import (
 )
 from claude_lit.api.progress import ProgressEvent
 from claude_lit.integrations.zotero_client import ZoteroClient, ZoteroClientError
+from claude_lit.api.vault_profiles import available_profiles
+from claude_lit.cli import script_io
 from claude_lit.utils.config_loader import load_env_file
 
 
@@ -67,9 +71,9 @@ def cmd_auth(args) -> int:
     return 0
 
 
-def cmd_highlights(args) -> int:
-    request = HighlightGuideRequest(
-        zotero_item=args.item if not args.pdf else None,
+def _highlight_request(args, item=None) -> HighlightGuideRequest:
+    return HighlightGuideRequest(
+        zotero_item=item if not args.pdf else None,
         pdf=args.pdf,
         language=args.language,
         max_candidates=args.max,
@@ -79,7 +83,15 @@ def cmd_highlights(args) -> int:
         provider=args.llm_provider,
         model=args.model,
     )
-    result = generate_highlight_guide(request, progress=_print_progress)
+
+
+def cmd_highlights(args) -> int:
+    if args.json:
+        def run(item):
+            r = generate_highlight_guide(_highlight_request(args, item), progress=_print_progress)
+            return {**r.model_dump(mode="json", exclude={"candidates"}), "candidate_count": len(r.candidates)}
+        return script_io.run_json("highlights", [args.item or str(args.pdf)], run)
+    result = generate_highlight_guide(_highlight_request(args, args.item), progress=_print_progress)
     print(f"\n✅ 畫線候選 {len(result.candidates)} 段（丟棄 {result.erased} 段定位不到原文的候選）")
     print(f"📄 {result.output_file}")
     if result.zotero_note_key:
@@ -90,17 +102,43 @@ def cmd_highlights(args) -> int:
     return 0
 
 
-def cmd_cards(args) -> int:
-    request = ZoteroCardsRequest(
-        zotero_item=args.item,
+def _cards_request(args, item) -> ZoteroCardsRequest:
+    return ZoteroCardsRequest(
+        zotero_item=item,
         output_dir=args.out,
         cite_key=args.citekey,
         annotation_types=args.types.split(","),
         colors=args.colors.split(",") if args.colors else None,
         color_labels=_parse_color_labels(args.color_label),
         force=args.force,
+        profile=args.profile,
     )
-    result = generate_zotero_cards(request, progress=_print_progress)
+
+
+def cmd_cards(args) -> int:
+    if args.json:
+        def run(item):
+            r = generate_zotero_cards(_cards_request(args, item), progress=_print_progress)
+            return r.model_dump(mode="json", exclude={"card_files"})
+        return script_io.run_json("cards", args.item, run, many=True)
+    if len(args.item) > 1 and args.citekey:
+        print("❌ --citekey 只能搭配單一書目")
+        return script_io.EXIT_USAGE
+    failed = 0
+    for item in args.item:
+        try:
+            _print_cards(generate_zotero_cards(_cards_request(args, item), progress=_print_progress))
+        except LitWorkflowError as e:
+            if len(args.item) == 1:
+                raise
+            failed += 1
+            print(f"\n❌ {item}：{e}")
+            if e.hint:
+                print(f"💡 提示：{e.hint}")
+    return 1 if failed else 0
+
+
+def _print_cards(result) -> None:
     print(f"\n✅ {result.title}（{result.cite_key}）")
     print(f"   新增 {result.created}、覆寫 {result.updated}、保留既有 {result.skipped}")
     print(f"📁 {result.output_dir}")
@@ -109,7 +147,6 @@ def cmd_cards(args) -> int:
         print(f"⚠️  {w}")
     for o in result.orphans:
         print(f"   · {o}")
-    return 0
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -135,10 +172,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_hl.add_argument("--custom", help="額外挑選要求")
     p_hl.add_argument("--llm-provider", default="auto")
     p_hl.add_argument("--model", default=None)
+    p_hl.add_argument("--json", action="store_true", help="stdout 只輸出一行結果 JSON（給腳本用）")
     p_hl.set_defaults(func=cmd_highlights)
 
     p_cards = sub.add_parser("cards", help="由 Zotero 畫線與筆記生成 Markdown 卡片")
-    p_cards.add_argument("item", help="Zotero item key / zotero://select 連結 / citekey")
+    p_cards.add_argument("item", nargs="+", help="Zotero item key / zotero://select 連結 / citekey（可多個）")
     p_cards.add_argument("--out", type=Path, help="輸出目錄（可直接指向 vault 暫存區）")
     p_cards.add_argument("--citekey", help="覆寫自動解析的 citekey")
     p_cards.add_argument("--types", default="highlight,underline,note,text",
@@ -147,6 +185,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_cards.add_argument("--color-label", action="append", metavar="COLOR=LABEL",
                          help="顏色語意標籤，可重複，如 --color-label yellow=claim")
     p_cards.add_argument("--force", action="store_true", help="覆寫已存在的卡片")
+    p_cards.add_argument("--profile", default=None,
+                         help="vault 輸出 profile（config/vault_profiles.yaml）：" + "、".join(available_profiles()))
+    p_cards.add_argument("--json", action="store_true", help="stdout 只輸出一行結果 JSON（給腳本用）")
     p_cards.set_defaults(func=cmd_cards)
     return parser
 
@@ -154,11 +195,15 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv=None) -> int:
     load_env_file()
     parser = build_parser()
-    args = parser.parse_args(argv)
+    args, code = script_io.parse_or_json(parser, argv, "zotero-lit")
+    if code is not None:
+        return code
     if args.command == "highlights" and not (args.item or args.pdf):
-        parser.error("highlights 需要 ITEM 或 --pdf")
+        return _usage(parser, args, "highlights 需要 ITEM 或 --pdf")
     if args.command == "highlights" and args.note and args.pdf:
-        parser.error("--note 需要 Zotero 書目（不能與 --pdf 併用）")
+        return _usage(parser, args, "--note 需要 Zotero 書目（不能與 --pdf 併用）")
+    if args.command == "cards" and len(args.item) > 1 and args.citekey:
+        return _usage(parser, args, "--citekey 只能搭配單一書目")
     try:
         return args.func(args)
     except LitWorkflowError as e:
@@ -166,6 +211,12 @@ def main(argv=None) -> int:
         if e.hint:
             print(f"💡 提示：{e.hint}")
         return 1
+
+
+def _usage(parser, args, message: str) -> int:
+    if getattr(args, "json", False):
+        return script_io.usage_error(args.command, message)
+    parser.error(message)
 
 
 if __name__ == "__main__":
