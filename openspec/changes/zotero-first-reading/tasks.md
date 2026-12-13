@@ -57,6 +57,7 @@
 - [x] 4f.2 Local API 預設位址改為 127.0.0.1；筆記轉摘要以 `itemKey=` 批次查詢標注
 - [x] 4f.3 轉述核對：`verify_items`／`verify_paraphrase`（可單獨呼叫）、`notes_summary_verify_template.jinja2`；不符重寫一次（`notes_summary_rewrite_template.jinja2`）再核對，仍不符略去轉述；比較於重點核對後核對；核對失敗標為未經核對；JSON 回報 checked／rewritten／omitted／unchecked；右鍵訊息顯示略去與未核對
 - [x] 4f.4 摘要提示詞：研究結果與名詞定義分成不同重點
+- [x] 4f.5 摘要與重寫提示詞：保留原文動作的主詞與意義（第五輪複測：represent 被譯為「呈現」致轉述常被略去）
 
 ## 5. 本機驗收（維護者）
 - [ ] 5.1 雙欄、單欄論文各一篇：比較新舊摘要筆記，確認涵蓋討論與結論

@@ -496,3 +496,12 @@ class TestVerifyParaphrase:
 
         v = parse_verdicts("**===核對 3===**\n- **判定**：**不符**\n- **原因**：方向相反\n")
         assert not v[3].consistent and "方向相反" in v[3].reason
+
+
+def test_prompts_keep_action_meaning(tmp_path, monkeypatch):
+    """PR #9 第五輪：「表徵」被譯為「呈現」導致轉述常被略去"""
+    r, _, llm = _run(tmp_path, monkeypatch, BOTH, verify=verdicts(bad=[WRONG]), rewrite=lambda p: f"轉述：{RIGHT}")
+    summary = llm.prompts[0]
+    rewrite = [p for p in llm.prompts if REWRITE_MARK in p][0]
+    for prompt in (summary, rewrite):
+        assert "保留原文動作的主詞與意義" in prompt and "呈現是 present" in prompt
