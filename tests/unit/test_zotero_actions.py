@@ -57,7 +57,8 @@ def test_config_per_action():
     assert cfg["claude-lit-cards-reader"]["mode"] == "reader"
     assert all(c["uv"] is None for c in cfg.values())     # 未指定 --uv：執行時自動偵測
     assert cfg["claude-lit-slides-note"]["profile"] is None
-    assert cfg["claude-lit-notes-slides"]["action"] == "note-slides"
+    assert cfg["claude-lit-notes-slides"]["action"] == "notes-summary"
+    assert data["actions"]["claude-lit-notes-slides"]["menu"] == "claude-lit：筆記轉摘要"
     assert cfg["claude-lit-notes-slides"]["mode"] == "notes"
     assert cfg["claude-lit-notes-slides"]["profile"] is None
 
@@ -168,11 +169,12 @@ def test_harness_uv_in_home(tmp_path):
 
 
 @needs_node
-def test_harness_notes_to_slides(tmp_path):
+def test_harness_notes_to_summary(tmp_path):
+    """PR #9 第二輪實測 B：右鍵動作改走筆記轉摘要"""
     out = _harness(tmp_path, "claude-lit-notes-slides", "--fake-ok")
-    assert '"--from-note" "NOTE0001" "NOTE0002" "--zotero-note" "--json"' in out
-    assert "我的閱讀筆記 等 2 則筆記" in out and "已產生簡報檔（12 張）" in out and "並存成筆記" in out
-    assert "位置：" in out and "尚未編修" in out
+    assert '"zotero-lit" "notes-summary" "NOTE0001" "NOTE0002" "--note" "--json"' in out
+    assert "我的閱讀筆記 等 2 則筆記" in out and "摘要 3 個重點" in out and "捨棄 1 個" in out
+    assert "已存成筆記" in out and "位置：/repo/output/notes_summary/" in out
 
 
 @needs_node
@@ -187,7 +189,7 @@ def test_harness_notes_with_annotation_skipped(tmp_path):
     """PR #9 Zotero 實測 A2：選取含 PDF 畫線時說明略過，不靜默"""
     out = _harness(tmp_path, "claude-lit-notes-slides", "--fake-ok", "--select-annotations")
     assert "略過 1 個不是筆記的項目" in out and "從注釋新增筆記" in out
-    assert '"--from-note" "NOTE0001" "NOTE0002"' in out
+    assert '"notes-summary" "NOTE0001" "NOTE0002"' in out
 
 
 @needs_node

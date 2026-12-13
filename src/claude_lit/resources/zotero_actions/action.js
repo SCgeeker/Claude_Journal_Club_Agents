@@ -11,7 +11,7 @@ const WRAP = 56;   // 彈窗每行最多顯示寬度（中文字算 2）
 function buildArgs(keys) {
   if (CONFIG.action === "slides") return ["slides", "--zotero", keys[0], "--zotero-note", "--json"];
   if (CONFIG.action === "highlights") return ["zotero-lit", "highlights", keys[0], "--note", "--json"];
-  if (CONFIG.action === "note-slides") return ["slides", "--from-note", ...keys, "--zotero-note", "--json"];
+  if (CONFIG.action === "notes-summary") return ["zotero-lit", "notes-summary", ...keys, "--note", "--json"];
   const args = ["zotero-lit", "cards", ...keys, "--json"];
   if (CONFIG.profile) args.push("--profile", CONFIG.profile);
   return args;
@@ -192,15 +192,17 @@ function describe(r, titles) {
     return lines;
   }
   const warns = (r.warnings || []).map(w => `   ⚠ ${w}`);
-  const files = CONFIG.action === "note-slides" ? (r.output_files || []).map(f => "   位置：" + f) : [];
+  const files = CONFIG.action === "notes-summary" && r.output_file ? ["   位置：" + r.output_file] : [];
   return [(warns.length ? "⚠ " : "✓ ") + name + "：" + summary(r), ...files, ...warns];
 }
 
 function summary(r) {
   if (CONFIG.action === "cards") return `新增 ${r.created}、保留 ${r.skipped}${r.orphans && r.orphans.length ? "、孤兒 " + r.orphans.length : ""}`;
   if (CONFIG.action === "highlights") return `候選 ${r.candidate_count ?? "?"} 段，已存成筆記`;
-  if (CONFIG.action === "note-slides") {
-    return `已產生簡報檔（${r.slide_count ?? "?"} 張）` + (r.zotero_note_key ? "，並存成筆記" : "");
+  if (CONFIG.action === "notes-summary") {
+    const n = (r.points || []).length;
+    return `摘要 ${n} 個重點` + (r.dropped ? `（捨棄 ${r.dropped} 個）` : "")
+      + (r.zotero_note_key ? "，已存成筆記" : "");
   }
   return (r.batches > 1 ? `分 ${r.batches} 批整理，` : "") + "摘要已存成筆記";
 }
@@ -213,7 +215,7 @@ function topLevel(it) {
   return it;
 }
 
-// 筆記轉簡報檔：只取「我的文庫」中的筆記，依選取順序
+// 筆記轉摘要：只取「我的文庫」中的筆記，依選取順序
 function noteTargets(list) {
   const seen = new Set();
   return list.filter(it => it && typeof it.isNote === "function" && it.isNote()
@@ -230,7 +232,7 @@ async function run(targets, notices = []) {
   for (const t of targets) {
     try { titles[t.key] = t.getField("title"); } catch (e) { /* 沒有標題就用 key */ }
   }
-  if (CONFIG.action === "note-slides" && keys.length) {
+  if (CONFIG.action === "notes-summary" && keys.length) {
     // 多則筆記一次處理，結果以 key 串接為識別
     const first = noteTitle(targets[0]) || keys[0];
     titles[keys.join(",")] = keys.length > 1 ? `${first} 等 ${keys.length} 則筆記` : first;

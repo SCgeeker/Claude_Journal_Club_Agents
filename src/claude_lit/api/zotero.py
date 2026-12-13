@@ -424,6 +424,7 @@ class NoteSource:
     parent_key: Optional[str]
     label: str          # 出處：作者 (年份). 題名；獨立筆記為筆記標題
     title: str          # 書目題名（獨立筆記為筆記第一行）
+    html: str = ""      # 筆記原始 HTML（筆記轉摘要解析畫線引文用）
 
 
 @dataclass
@@ -508,10 +509,10 @@ def read_zotero_notes(refs: List[str], client: ZoteroClient) -> NotesInput:
         if not text.strip():
             raise ZoteroError(f"筆記 {key} 沒有文字內容", hint="請先在筆記中寫下內容，或改選其他筆記")
         if images:
-            warnings.append(f"筆記 {key} 含 {images} 張圖片，無法讀取，簡報不含圖片內容")
+            warnings.append(f"筆記 {key} 含 {images} 張圖片，無法讀取，輸出不含圖片內容")
         if _is_unedited_generated(note):
             warnings.append(
-                f"筆記 {key} 是本工具產生、尚未編修的筆記；摘要的摘要會放大錯誤，建議先對照原文編修再產生簡報"
+                f"筆記 {key} 是本工具產生、尚未編修的筆記；摘要的摘要會放大錯誤，建議先對照原文編修再使用"
             )
         parent = note.get("parentItem")
         first_line = text.splitlines()[0].lstrip("#").strip()
@@ -522,9 +523,10 @@ def read_zotero_notes(refs: List[str], client: ZoteroClient) -> NotesInput:
                 parents[parent] = {"key": parent}
         if parent:
             item = parents[parent]
-            src = NoteSource(key, parent, paper_label(item), item.get("title") or first_line or key)
+            src = NoteSource(key, parent, paper_label(item), item.get("title") or first_line or key,
+                             note.get("note") or "")
         else:
-            src = NoteSource(key, None, first_line or key, first_line or key)
+            src = NoteSource(key, None, first_line or key, first_line or key, note.get("note") or "")
         group = parent or key
         if group not in texts:
             texts[group] = []

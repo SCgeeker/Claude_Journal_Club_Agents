@@ -208,7 +208,9 @@ def generate_slides(
         zotero_client = zotero_client or _zotero_client()
         notes = read_zotero_notes(request.zotero_notes, zotero_client)
         max_chars, env_warn = resolve_max_chars(request.max_chars)
-        warnings += env_warn + notes.warnings
+        from .deprecation import NOTES_SLIDES
+
+        warnings += [NOTES_SLIDES] + env_warn + notes.warnings
         if len(notes.text) > max_chars:
             raise ExtractionError(
                 f"筆記合計 {len(notes.text):,} 字元，超過單次上限 {max_chars:,} 字元",

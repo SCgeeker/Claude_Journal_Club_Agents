@@ -2,7 +2,7 @@
 """claude-lit-workflow MCP server
 
 基於官方 MCP Python SDK（FastMCP）。三類 primitive：
-- Tools：generate_slides / generate_zettel / check_setup / list_options / read_output
+- Tools：generate_slides / zotero_notes_summary / generate_zettel / check_setup / list_options / read_output
 - Resources：prompt 模板、風格目錄、自訂需求檔、脫敏設定
 - Prompts：slides-prompt / zettel-prompt（渲染完成的提示詞；兩者皆停止開發）
 
@@ -25,6 +25,8 @@ from claude_lit.api.errors import LitWorkflowError
 from claude_lit.api.models import (
     HighlightGuideRequest,
     HighlightGuideResult,
+    NotesSummaryRequest,
+    NotesSummaryResult,
     OptionCatalog,
     ProviderReport,
     SlideRequest,
@@ -39,6 +41,7 @@ from claude_lit.api.prompts import render_slides_prompt, render_zettel_prompt
 from claude_lit.api.slides import generate_slides as api_generate_slides
 from claude_lit.api.zettel import generate_zettel as api_generate_zettel
 from claude_lit.api.zotero import generate_highlight_guide as api_generate_highlight_guide
+from claude_lit.api.notes_summary import generate_notes_summary as api_generate_notes_summary
 from claude_lit.api.zotero import generate_zotero_cards as api_generate_zotero_cards
 from claude_lit.utils.config_loader import load_env_file
 
@@ -66,7 +69,8 @@ mcp = FastMCP(
     instructions=(
         "學術文獻工作流工具，以 Zotero 為閱讀與筆記整理的起點："
         "zotero_highlight_guide 列出值得畫線的段落；generate_slides 以 zotero_item（書目）"
-        "產生簡報檔與摘要筆記，或以 zotero_notes（使用者自己的 Zotero 筆記）產生簡報檔；"
+        "產生簡報檔與摘要筆記；zotero_notes_summary 只根據使用者自己的 Zotero 筆記寫摘要，"
+        "每個重點附逐字引文（generate_slides 的 zotero_notes 仍可產生簡報檔，但內容可能超出筆記）；"
         "zotero_annotation_cards 把 Zotero 畫線轉成 Markdown 卡片。"
         "生成由伺服器端已設定的 LLM 完成，長時工具可能需要數分鐘，會透過 progress notification 回報進度。"
         "停止開發（功能照常）：generate_zettel、zettel-prompt、slides-prompt，"
@@ -249,6 +253,31 @@ async def zotero_highlight_guide(
         model=model,
     )
     return await _run_generation(api_generate_highlight_guide, request, ctx)
+
+
+@mcp.tool()
+async def zotero_notes_summary(
+    zotero_notes: list[str],
+    zotero_note: bool = False,
+    language: str = "chinese",
+    output_path: Optional[str] = None,
+    custom_requirements: Optional[str] = None,
+    provider: str = "auto",
+    model: Optional[str] = None,
+    ctx: Context = None,
+) -> NotesSummaryResult:
+    """筆記轉摘要：只根據使用者的 Zotero 筆記（畫線引文與自己的註解）寫摘要，不讀 PDF。
+
+    每個重點附逐字引文與頁碼（跨篇時附出處）；引文逐字比對來源筆記，對不上的重點捨棄
+    （dropped 與 warnings 註明數量），全數捨棄時報錯。重點數量隨摘錄多寡；摘錄沒涵蓋的部分
+    只列在 uncovered（尚未畫線）。zotero_note=True 時存成第一個有書目的來源筆記所屬書目的子筆記。
+    """
+    request = NotesSummaryRequest(
+        zotero_notes=zotero_notes, zotero_note=zotero_note, language=language,
+        output_path=output_path, custom_requirements=custom_requirements,
+        provider=provider, model=model,
+    )
+    return await _run_generation(api_generate_notes_summary, request, ctx)
 
 
 @mcp.tool()

@@ -27,6 +27,12 @@ MCP_SLIDES_PROMPT = (
     "停止開發：slides-prompt 不支援 Zotero 來源；簡報請改用 generate_slides 的 zotero_item 或 zotero_notes"
 )
 
+# 筆記轉簡報（slides --from-note／generate_slides 的 zotero_notes）：功能保留，但每次都提醒
+NOTES_SLIDES = (
+    "筆記轉簡報會依簡報模板展開，內容可能超出筆記（模型會補寫筆記沒有的段落），請對照筆記檢查；"
+    "要確認自己的畫線是否正確呈現論文，請改用筆記轉摘要：uv run zotero-lit notes-summary NOTE --note"
+)
+
 
 def print_cli_notice(text: str) -> None:
     """一行提示寫到 stderr；不影響 stdout、--json 與結束碼。"""

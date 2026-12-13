@@ -218,6 +218,61 @@ class HighlightGuideResult(BaseModel):
     warnings: List[str] = []
 
 
+class NotesSummaryRequest(BaseModel):
+    """筆記轉摘要：只根據使用者的 Zotero 筆記（畫線引文與自己的註解）寫摘要，不讀 PDF。
+
+    每個重點附逐字引文；引文對不上來源筆記的重點會被捨棄。zotero_note=True 時存成
+    第一個有書目的來源筆記所屬書目的子筆記（標籤 claude-lit/notes-slides）。
+    """
+
+    zotero_notes: List[str] = Field(..., min_length=1)
+    zotero_note: bool = False
+    output_path: Optional[Path] = None
+    language: Language = Language.chinese
+    custom_requirements: Optional[str] = None
+
+    provider: str = "auto"
+    model: Optional[str] = None
+    selection_strategy: str = "balanced"
+
+
+class SummaryQuote(BaseModel):
+    text: str                       # 來源筆記的原文 span（逐字比對後）
+    source: str = ""                # 出處（作者 (年份). 題名；獨立筆記為筆記標題）
+    page: Optional[str] = None      # 頁碼標籤；讀者自己寫的筆記沒有頁碼時為 None
+    kind: str = "highlight"         # highlight（畫線）或 note（讀者自己寫的筆記）
+    note_key: str = ""
+
+
+class SummaryPoint(BaseModel):
+    number: int
+    paraphrase: str
+    quotes: List[SummaryQuote]
+    comments: List[str] = []        # 讀者在畫線旁寫的註解（程式逐字附上，不經模型）
+    paper: str = ""                 # 所屬論文（第一段引文的出處）
+
+
+class SummaryComparison(BaseModel):
+    text: str
+    basis: List[int]                # 依據的重點編號
+
+
+class NotesSummaryResult(BaseModel):
+    output_file: str
+    topic: str
+    points: List[SummaryPoint]
+    comparisons: List[SummaryComparison] = []
+    uncovered: List[str] = []
+    dropped: int = 0                # 引文對不上來源筆記而捨棄的重點數
+    excerpts: int = 0               # 來源筆記中的摘錄數（畫線＋讀者筆記段落）
+    provider_used: str
+    zotero_item_key: Optional[str] = None
+    zotero_note_key: Optional[str] = None
+    zotero_note_updated: bool = False
+    zotero_source_notes: List[str] = []
+    warnings: List[str] = []
+
+
 class ZoteroCardsRequest(BaseModel):
     """依 Zotero reader 的實際畫線與筆記生成卡片（不經 LLM 改寫原文）。"""
 

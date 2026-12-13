@@ -315,7 +315,9 @@ class TestNotes:
         assert "論點一" in FakeMaker.last_prompt["pdf_content"]
         assert res.topic == "Perceptual symbol systems"
         assert res.zotero_source_notes == ["NOTE0001"] and res.zotero_note_key is None
-        assert not res.warnings
+        from claude_lit.api.deprecation import NOTES_SLIDES
+
+        assert res.warnings == [NOTES_SLIDES]   # 第二輪實測 B：每次提醒內容可能超出筆記
 
     def test_validation(self):
         assert SlideRequest(zotero_notes=["NOTE0001"], zotero_note=True).zotero_note   # B3：可存成筆記
