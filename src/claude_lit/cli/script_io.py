@@ -124,13 +124,34 @@ def _error_payload(e: BaseException) -> Dict[str, Any]:
     }
 
 
+def ok_detail(data: Dict[str, Any]) -> str:
+    """成功時的日誌內容：輸出檔、Zotero 筆記 key、批數與警告數。"""
+    parts = ["ok"]
+    files = list(data.get("output_files") or [])
+    for k in ("output_file", "index_file"):
+        if data.get(k):
+            files.append(data[k])
+    if files:
+        parts.append("files=" + ";".join(str(f) for f in files))
+    if data.get("zotero_note_key"):
+        parts.append(f"note={data['zotero_note_key']}" + ("(覆寫)" if data.get("zotero_note_updated") else ""))
+    if data.get("zotero_item_key"):
+        parts.append(f"parent={data['zotero_item_key']}")
+    if (data.get("batches") or 1) > 1:
+        parts.append(f"batches={data['batches']}")
+    if "created" in data:
+        parts.append(f"created={data.get('created', 0)} skipped={data.get('skipped', 0)}")
+    parts.append(f"warnings={len(data.get('warnings') or [])}")
+    return " | ".join(parts)
+
+
 def run_one(action: str, item: str, fn: Callable[[], Dict[str, Any]]) -> Dict[str, Any]:
     """在鎖內執行一筆；回傳 JSON 結果（失敗不拋出）。"""
     try:
         with item_lock(action, item):
             data = fn()
         out = {"ok": True, "item": item, **data}
-        log_line(action, item, "ok")
+        log_line(action, item, ok_detail(data))
     except Exception as e:  # noqa: BLE001 — 任何例外都要轉成 JSON
         out = {"item": item, **_error_payload(e)}
         detail = out["error"]

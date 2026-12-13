@@ -61,13 +61,23 @@ def test_from_note_json(fake_slides, capsys):
 
 @pytest.mark.parametrize("argv", [
     ["--from-note", "NOTE0001", "--zotero", "AAAA1111"],
-    ["--from-note", "NOTE0001", "--zotero-note"],
     ["--from-note", "NOTE0001", "--pdf", "x.pdf"],
 ])
 def test_from_note_conflicts(fake_slides, capsys, argv):
     code = slides.main(argv + ["--json"])
     assert code == 2
     assert json.loads(capsys.readouterr().out.strip())["ok"] is False
+
+
+def test_from_note_zotero_note_allowed(fake_slides):
+    """PR #9 補充需求 B3：筆記轉簡報也可存成 Zotero 筆記"""
+    assert slides.main(["--from-note", "NOTE0001", "--zotero-note", "--no-custom"]) == 0
+    assert fake_slides["req"].zotero_note is True
+
+
+def test_default_detail_comprehensive(fake_slides):
+    assert slides.main(["--zotero", "AAAA1111", "--no-custom"]) == 0
+    assert fake_slides["req"].detail.value == "comprehensive"
 
 
 def test_max_chars_passthrough(fake_slides):

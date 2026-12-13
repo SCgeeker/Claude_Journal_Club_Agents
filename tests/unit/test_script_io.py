@@ -82,7 +82,15 @@ class TestCardsJson:
         monkeypatch.setattr(zotero_lit, "generate_zotero_cards", lambda req, progress=None: _cards_result("A"))
         zotero_lit.main(["cards", "AAAA1111", "--json"])
         log = (tmp_path / "output" / "logs" / "zotero-actions.log").read_text(encoding="utf-8")
-        assert log.strip().endswith("cards\tAAAA1111\tok")
+        last = log.strip().splitlines()[-1]
+        assert "cards\tAAAA1111\tok | " in last
+        # PR #9 Zotero 實測 A3：成功時也記輸出檔與警告數
+        assert "files=/v/A.md" in last and "parent=A" in last and "created=1 skipped=0" in last and "warnings=0" in last
+
+    def test_ok_detail_slides(self):
+        d = script_io.ok_detail({"output_files": ["/o/s.md"], "zotero_note_key": "N1", "zotero_note_updated": True,
+                                 "zotero_item_key": "ABCD1234", "batches": 2, "warnings": ["a", "b"]})
+        assert d == "ok | files=/o/s.md | note=N1(覆寫) | parent=ABCD1234 | batches=2 | warnings=2"
 
     def test_usage_error_is_json(self, capsys):
         code = zotero_lit.main(["cards", "--json"])  # 缺 ITEM

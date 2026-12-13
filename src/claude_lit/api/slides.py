@@ -43,9 +43,10 @@ _TOKENS_PER_SLIDE = {
     "brief": 350,
     "standard": 500,
     "detailed": 700,
-    "comprehensive": 1000,
+    "comprehensive": 1200,
 }
-_MAX_TOKENS_CAP = 16000
+# Gemini 2.5 的思考 token 也計入輸出上限；comprehensive 15 張約 19,000，留出餘裕
+_MAX_TOKENS_CAP = 32000
 
 # 舊來源（PDF、URL、知識庫；已停止開發）的內容上限，對齊 journal_club_template 的預設 truncate(50000)。
 # Zotero 書目改用版面感知抽取與 slide_input 的上限（預設 120000，超過則分批），不受此限。
@@ -130,6 +131,30 @@ def _digest_batches(maker, batches: List[Batch], topic: str, request: SlideReque
             hint="請以 --max-chars 或 SLIDES_MAX_CHARS 調高上限（或換上下文較大的模型）後重試",
         )
     return merged, provider
+
+
+# 結尾頁：Q&A、致謝、提問、待討論問題等（論文本身的「綜合討論」不算）
+_CLOSING_TITLE = re.compile(
+    r"Q\s*&\s*A|Q\s*and\s*A|Thank|Acknowledg|致謝|謝謝|感謝|問答|提問|待討論|討論問題|供討論|"
+    r"Discussion\s+questions|^\W*(?:Any\s+)?Questions?\W*$|^\W*(?:The\s+)?End\W*$|^\W*結束\W*$",
+    re.IGNORECASE,
+)
+
+
+def _slide_heading(slide) -> str:
+    """投影片標題：內容第一行的「標題：…」優先，否則用分隔標記上的標題。"""
+    m = re.match(r"\s*標題[：:]\s*(.+)", slide.get("content", ""))
+    if m:
+        return m.group(1).strip()
+    return re.sub(r"^投影片\s*\d+\s*[：:]?\s*", "", slide.get("title", "")).strip()
+
+
+def drop_closing_slides(slides: List[dict]) -> List[dict]:
+    """去除結尾的 Q&A、致謝、提問等頁，最後一張留給內容（結論或研究限制）。只檢查最後幾張。"""
+    out = list(slides)
+    while len(out) > 1 and out[-1].get("type") != "title" and _CLOSING_TITLE.search(_slide_heading(out[-1])):
+        out.pop()
+    return out
 
 
 def _compute_max_tokens(slide_count: int, detail: str) -> int:
@@ -254,6 +279,7 @@ def generate_slides(
         custom_requirements=request.custom_requirements,
         max_content_chars=max_content_chars,
         batched=batched,
+        paper_count=notes.paper_count if notes else 1,
     )
 
     # 3. LLM 呼叫
@@ -273,8 +299,8 @@ def generate_slides(
     if getattr(maker, "last_truncated", None):
         warnings.append("簡報輸出達到模型的輸出上限，最後幾張投影片可能不完整；可減少 --slides 或降低 --detail 後重試")
 
-    # 4. 解析
-    slides = maker.parse_slides(llm_output)
+    # 4. 解析（去除模型自行加上的 Q&A、致謝、提問等結尾頁）
+    slides = drop_closing_slides(maker.parse_slides(llm_output))
     if not slides:
         logger.info("LLM 原始輸出（前 800 字元）：%s", llm_output[:800])
         raise LLMGenerationError(
@@ -301,6 +327,7 @@ def generate_slides(
 
     # 6. 簡報摘要 → Zotero 子筆記
     note_key, note_updated = None, False
+    note_parent = zsrc.item_key if zsrc else None
     if request.zotero_note and zsrc is not None:
         from .zotero import save_slides_note
 
@@ -308,6 +335,16 @@ def generate_slides(
         note_key, note_updated = save_slides_note(
             zotero_client, zsrc.item_key, topic, slides, provider=used_provider
         )
+    elif request.zotero_note and notes is not None:
+        from .zotero import save_notes_slides_note
+
+        emit(ProgressEvent(stage="zotero", message="正在把簡報存成 Zotero 筆記..."))
+        note_key, note_updated, note_warn = save_notes_slides_note(
+            zotero_client, notes, topic, slides, provider=used_provider
+        )
+        if note_warn:
+            warnings.append(note_warn)
+        note_parent = notes.parent_key if note_key else None
 
     return SlideResult(
         output_files=[str(Path(f).resolve()) for f in output_files],
@@ -320,7 +357,7 @@ def generate_slides(
         provider_used=used_provider,
         model_used=request.model,
         preview=llm_output[:500],
-        zotero_item_key=zsrc.item_key if zsrc else None,
+        zotero_item_key=note_parent,
         zotero_note_key=note_key,
         zotero_note_updated=note_updated,
         zotero_source_notes=notes.note_keys if notes else [],

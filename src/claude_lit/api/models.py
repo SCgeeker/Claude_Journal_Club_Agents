@@ -54,12 +54,12 @@ class SlideRequest(BaseModel):
     from_kb: Optional[int] = None
     zotero_item: Optional[str] = None  # Zotero item key / zotero://select 連結 / citekey
     content: Optional[str] = None  # 直接提供的原始內容（呼叫端已抽取）
-    zotero_note: bool = False  # 生成後把簡報摘要存成該書目的 Zotero 子筆記（需 zotero_item）
-    zotero_notes: Optional[List[str]] = None  # Zotero 筆記 key（依序合併）；唯一來源，不讀 PDF、不寫回 Zotero
+    zotero_note: bool = False  # 生成後存成 Zotero 子筆記（zotero_item：該書目；zotero_notes：第一個有書目的來源筆記所屬書目）
+    zotero_notes: Optional[List[str]] = None  # Zotero 筆記 key（依序合併）；唯一來源，不讀 PDF；不修改來源筆記
     max_chars: Optional[int] = Field(None, ge=10000)  # Zotero 書目單次送進模型的上限；None = SLIDES_MAX_CHARS 或 120000
 
     style: SlideStyle = SlideStyle.modern_academic
-    detail: DetailLevel = DetailLevel.standard
+    detail: DetailLevel = DetailLevel.comprehensive   # 2026-12-13 維護者：預設最詳細
     language: Language = Language.chinese
     slide_count: int = Field(15, ge=3, le=60)
     output_format: OutputFormat = OutputFormat.markdown
@@ -81,8 +81,6 @@ class SlideRequest(BaseModel):
             self.zotero_notes = [k.strip() for k in self.zotero_notes if k and k.strip()]
             if not self.zotero_notes:
                 raise ValueError("zotero_notes 至少要有一則筆記")
-            if self.zotero_note:
-                raise ValueError("由筆記產生時只輸出簡報檔，不寫回 Zotero（zotero_note 不可與 zotero_notes 併用）")
             if self.content:
                 raise ValueError("zotero_notes 不可與 content 併用")
         exclusive = [
@@ -94,8 +92,8 @@ class SlideRequest(BaseModel):
         if not any((self.topic, self.pdf, self.url, self.from_kb, self.zotero_item,
                     self.zotero_notes, self.content)):
             raise ValueError("請提供內容來源：topic、pdf、url、from_kb、zotero_item、zotero_notes 或 content")
-        if self.zotero_note and not self.zotero_item:
-            raise ValueError("zotero_note 需要 zotero_item（才知道筆記要掛在哪個書目下）")
+        if self.zotero_note and not (self.zotero_item or self.zotero_notes):
+            raise ValueError("zotero_note 需要 zotero_item 或 zotero_notes（才知道筆記要掛在哪個書目下）")
         return self
 
 
@@ -111,7 +109,7 @@ class SlideResult(BaseModel):
     model_used: Optional[str] = None
     preview: str = ""
     zotero_item_key: Optional[str] = None
-    zotero_note_key: Optional[str] = None  # zotero_note=True 時寫入的子筆記 key
+    zotero_note_key: Optional[str] = None  # zotero_note=True 時寫入的子筆記 key（掛在 zotero_item_key 書目下）
     zotero_note_updated: bool = False      # True = 覆寫了上次生成、未被編輯的筆記
     zotero_source_notes: List[str] = []    # 由筆記產生時使用的筆記 key
     batches: int = 1                       # 長論文分批處理的批數（1 = 未分批）

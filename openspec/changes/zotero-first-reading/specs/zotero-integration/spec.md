@@ -19,7 +19,15 @@
 
 #### Scenario: 選取筆記執行筆記轉簡報檔
 - **WHEN** 在 Zotero 選取一則或多則筆記並執行「筆記轉簡報檔」
-- **THEN** 以這些筆記產生簡報檔，彈窗顯示輸出檔位置與警告
+- **THEN** 以這些筆記產生簡報檔並存成 Zotero 筆記（`--zotero-note`），彈窗顯示輸出檔位置與警告
+
+#### Scenario: 選取範圍含 PDF 畫線
+- **WHEN** 腳本收到的選取含 PDF 畫線
+- **THEN** 只處理筆記，彈窗說明略過幾個項目，並建議先用「從注釋新增筆記」；只有畫線時不執行
+
+#### Scenario: 執行紀錄
+- **WHEN** 右鍵動作成功完成
+- **THEN** `output/logs/zotero-actions.log` 記錄輸出檔、Zotero 筆記 key 與警告數
 
 #### Scenario: 選取的不是筆記
 - **WHEN** 選取書目而不是筆記時執行「筆記轉簡報檔」

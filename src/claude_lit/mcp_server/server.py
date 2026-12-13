@@ -125,7 +125,7 @@ async def generate_slides(
     zotero_notes: Optional[list[str]] = None,
     max_chars: Optional[int] = None,
     style: str = "modern_academic",
-    detail: str = "standard",
+    detail: str = "comprehensive",
     language: str = "chinese",
     slide_count: int = 15,
     output_format: str = "markdown",
@@ -141,8 +141,10 @@ async def generate_slides(
     以版面感知抽取、剝除參考文獻；超過 max_chars（預設 SLIDES_MAX_CHARS 或 120000 字元）
     時自動分批整理後合併（超過 6 批會停止並建議改用筆記）。zotero_note=True 時把簡報摘要
     存成該書目的 Zotero 子筆記。
-    zotero_notes：一則或多則 Zotero 筆記 key（依序合併），只根據筆記內容產生簡報檔，
-    不讀 PDF、不寫回 Zotero。
+    zotero_notes：一則或多則 Zotero 筆記 key（依序合併），只根據筆記內容產生簡報檔，不讀 PDF；
+    來自多篇論文時每篇都會涵蓋並比較。zotero_note=True 時存成第一個有書目的來源筆記所屬書目的
+    子筆記（獨立標籤，不覆寫摘要筆記與來源筆記）。
+    detail 預設 comprehensive。
     停止開發（功能照常）：topic、pdf、url 來源；結果的 warnings 會註明。
     來源互斥；style 七選一（見 list_options）；output_format：markdown / pptx / both。
     回傳輸出檔案的絕對路徑清單與 metadata；檔案內容可用 read_output 讀取。

@@ -89,8 +89,6 @@ def _source_conflict(args):
             return "--from-note 不能與 --zotero 同時使用"
         if args.pdf or args.url or args.from_kb or args.analyze_first:
             return "--from-note 不能與 --pdf / --url / --from-kb / --analyze-first 同時使用"
-        if args.zotero_note:
-            return "--from-note 只產生簡報檔，不寫回 Zotero（不能與 --zotero-note 同時使用）"
     if args.zotero and (args.pdf or args.url or args.from_kb or args.analyze_first):
         return "--zotero 不能與 --pdf / --url / --from-kb / --analyze-first 同時使用"
     return None
@@ -192,6 +190,7 @@ def main(argv=None):
   uv run slides --zotero ABCD1234 --zotero-note          # 簡報檔＋摘要存成 Zotero 筆記
   uv run slides --zotero Barsalou-1999 --format both     # citekey 也可以
   uv run slides --from-note NOTEKEY1 NOTEKEY2            # 由自己的 Zotero 筆記產生簡報檔
+  uv run slides --from-note NOTEKEY --zotero-note        # 也存成 Zotero 筆記
   uv run slides --list-options
 
 停止開發（功能照常）：
@@ -205,10 +204,11 @@ def main(argv=None):
     parser.add_argument('--zotero', type=str, metavar='ITEM',
                         help='Zotero 書目（item key、zotero://select 連結或 citekey）；PDF 直接從 Zotero 取得')
     parser.add_argument('--zotero-note', action='store_true',
-                        help='把簡報摘要存成該書目的 Zotero 子筆記（需 --zotero）')
+                        help='存成 Zotero 子筆記：--zotero 存到該書目（簡報摘要）；--from-note 存到第一個有書目的'
+                             '來源筆記所屬書目（獨立標籤，不覆寫摘要與來源筆記）')
     parser.add_argument('--from-note', nargs='+', metavar='NOTE',
                         help='以一則或多則 Zotero 筆記（筆記 key 或 zotero://select 連結）為唯一來源，'
-                             '依序合併；不讀 PDF、不寫回 Zotero')
+                             '依序合併；不讀 PDF；加 --zotero-note 時也存成 Zotero 筆記')
     parser.add_argument('--max-chars', type=int, default=None, metavar='N',
                         help='Zotero 書目單次送進模型的字元上限（預設：環境變數 SLIDES_MAX_CHARS 或 120000；'
                              '超過則分批整理後合併；下限 10000）')
@@ -218,8 +218,8 @@ def main(argv=None):
                        help='從知識庫中已有的論文ID生成投影片（不需要--pdf）')
     parser.add_argument('--style', type=str, default='modern_academic',
                        choices=STYLE_CHOICES, help='學術風格（預設：modern_academic）')
-    parser.add_argument('--detail', type=str, default='standard',
-                       choices=DETAIL_CHOICES, help='詳細程度（預設：standard）')
+    parser.add_argument('--detail', type=str, default='comprehensive',
+                       choices=DETAIL_CHOICES, help='詳細程度（預設：comprehensive）')
     parser.add_argument('--language', type=str, default='chinese',
                        choices=LANGUAGE_CHOICES, help='語言模式（預設：chinese）')
     parser.add_argument('--slides', type=int, default=15, help='投影片數量（預設：15）')

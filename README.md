@@ -10,7 +10,7 @@
 
 - **畫線候選** — 列出值得畫線的原文段落（逐字比對 PDF），存成 Zotero 筆記供閱讀時對照
 - **摘要筆記與簡報檔** — 從 Zotero 書目產生簡報檔，摘要存成該書目的 Zotero 筆記；長論文自動分批整理
-- **筆記轉簡報檔** — 以你自己的 Zotero 筆記為唯一來源產生簡報檔（Markdown 或 PPTX）
+- **筆記轉簡報檔** — 以你自己的 Zotero 筆記為唯一來源產生簡報檔（Markdown 或 PPTX），也可存回 Zotero 筆記；多篇論文的筆記會逐篇涵蓋並比較
 - **畫線轉卡片** — Zotero 畫線與註解 → 每條一張 Markdown 卡片（逐字引文、頁碼、回跳連結），可直接寫進 vault
 - **Zotero 右鍵動作** — 以 Actions & Tags 在 Zotero 內一鍵執行，不必開終端機
 - **MCP server** — 以 Model Context Protocol 曝露工具，任何支援 MCP 的 LLM 平台皆可呼叫（stdio + Streamable HTTP）
@@ -75,7 +75,7 @@ uv run zotero-lit actions                         # 產生 Zotero 右鍵動作�
 | `uv run guide` | 輸出工具使用說明（可貼給任何 LLM） |
 | `uv run guide "需求" --provider X` | 用指定 LLM 依"需求"回覆建議的 CLI 指令 |
 | `uv run slides --zotero ITEM --zotero-note` | PDF 直接取自 Zotero，產生簡報檔，摘要存成該書目的 Zotero 筆記 |
-| `uv run slides --from-note NOTE...` | 以一則或多則 Zotero 筆記為唯一來源產生簡報檔（不讀 PDF、不寫回 Zotero） |
+| `uv run slides --from-note NOTE... [--zotero-note]` | 以一則或多則 Zotero 筆記為唯一來源產生簡報檔（不讀 PDF）；`--zotero-note` 也存成 Zotero 筆記 |
 | `uv run zotero-lit highlights ITEM --note` | 畫線候選提示（逐字比對 PDF），存成 Zotero 筆記供 reader 對照 |
 | `uv run zotero-lit cards ITEM --out <vault 暫存區>` | 由 Zotero reader 的畫線與筆記生成 Markdown 卡片 |
 | `uv run zotero-lit cards ITEM... --profile act` | 卡片直接寫進 vault 的 ACT 結構（`{citekey}/{citekey}.md` + `cards/`） |
@@ -92,7 +92,9 @@ uv run zotero-lit actions                         # 產生 Zotero 右鍵動作�
 2. **閱讀時**：在 Zotero reader 畫線，想法寫在標注的 comment。可用顏色區分語意（如黃色＝主張）。
 3. **閱讀後**：`uv run zotero-lit cards ITEM --out <vault 暫存區> --color-label yellow=claim`。每條標注一張卡：逐字引文、頁碼、回跳 reader 的 `zotero://open-pdf` 連結、你的筆記；另有 `{citekey}-index.md` 索引。重跑時已存在的卡片不覆寫（`--force` 才覆寫），Zotero 已刪除的標注只回報不刪檔。重跑 `--zotero-note` / `--note` 時，上次生成且沒被你編輯過的筆記會直接覆寫；編輯過就另建新筆記。
 
-4. **整理後**：`uv run slides --from-note NOTE [NOTE ...]` 以你在 Zotero 寫的筆記為唯一來源產生簡報檔（依指定順序合併，保留標題、條列與數學式）。只輸出簡報檔，不寫回 Zotero；來源若是本工具產生、尚未編修的筆記（摘要、畫線候選）會提醒先編修，筆記中的圖片無法讀取也會提醒。
+4. **整理後**：`uv run slides --from-note NOTE [NOTE ...]` 以你在 Zotero 寫的筆記為唯一來源產生簡報檔（依指定順序合併，保留標題、條列與數學式）。筆記來自多篇論文時，每篇以出處標題（作者、年份、題名）分段，簡報會逐篇涵蓋並比較。加 `--zotero-note` 時也存成第一個有書目的來源筆記所屬書目的子筆記（標籤 `claude-lit/notes-slides`；不修改來源筆記、不覆寫摘要筆記；來源相同且未編修才覆寫）。來源若是本工具產生、尚未編修的筆記（摘要、畫線候選、筆記轉簡報）會提醒先編修，筆記中的圖片無法讀取也會提醒。個別 PDF 畫線請先用 Zotero 的「從注釋新增筆記」做成筆記。
+
+**簡報格式**：`slides` 預設 `comprehensive`（每張 6–8 個重點；可用 `--detail` 調低），最後一張是內容（結論或研究限制），不加 Q&A、致謝、提問等結尾頁。
 
 **摘要與簡報的輸入**：`slides --zotero` 與畫線候選共用版面感知抽取。參考文獻只從正文剝除，排在全文最後的圖說與表格註、參考文獻之後的附錄仍會送進模型。單次上限預設 120,000 字元，可用 `--max-chars` 或環境變數 `SLIDES_MAX_CHARS` 調低（供上下文較小的模型）；超過上限時在頁或段落邊界切成數批，每批先整理重點再合併成一份簡報或摘要，結果的警告會註明批數。某批重點若因模型輸出上限而中斷，會切小重做；任何一批失敗就整份停止，不輸出缺段的結果；超過 6 批（多為整本書）會在呼叫模型前停止，建議改用筆記產生。
 
@@ -105,7 +107,7 @@ PDF 抽取依頁面幾何判斷版面：支援單欄、雙欄、三欄，標題�
 **在 Zotero 右鍵執行**（[Actions & Tags](https://github.com/windingwind/zotero-actions-tags) 外掛）兩步完成：
 
 1. 在本 repo 執行 `uv run zotero-lit actions`，產生 `output/zotero-actions/claude-lit-actions.yml`（已填好本機專案位置；`uv` 於執行時自動尋找，或以 `--uv` 指定）。
-2. Zotero → 設定 → Actions & Tags → Import 匯入該檔，得到「摘要筆記」「畫線候選」「轉成卡片」（條目與閱讀器）「筆記轉簡報檔」五個右鍵動作。「筆記轉簡報檔」在選取 Zotero 筆記後執行，彈窗顯示輸出檔位置。
+2. Zotero → 設定 → Actions & Tags → Import 匯入該檔，得到「摘要筆記」「畫線候選」「轉成卡片」（條目與閱讀器）「筆記轉簡報檔」五個右鍵動作。「筆記轉簡報檔」在選取 Zotero 筆記後執行，簡報檔之外也存成 Zotero 筆記，彈窗顯示輸出檔位置；選取範圍含個別 PDF 畫線時 Zotero 不會執行外掛動作，請先「從注釋新增筆記」。
 
 先前手動建立的動作請先刪除，否則選單會重複；專案搬家或更新後重新產生再匯入即可（會覆蓋舊版）。動作透過 `--json`（stdout 只輸出一行結果 JSON）呼叫 CLI。細節、實測清單與疑難排解見 [`scripts/zotero-actions/`](scripts/zotero-actions/README.md)。
 

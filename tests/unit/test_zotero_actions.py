@@ -170,8 +170,8 @@ def test_harness_uv_in_home(tmp_path):
 @needs_node
 def test_harness_notes_to_slides(tmp_path):
     out = _harness(tmp_path, "claude-lit-notes-slides", "--fake-ok")
-    assert '"--from-note" "NOTE0001" "NOTE0002" "--json"' in out
-    assert "我的閱讀筆記 等 2 則筆記" in out and "已產生簡報檔（12 張）" in out
+    assert '"--from-note" "NOTE0001" "NOTE0002" "--zotero-note" "--json"' in out
+    assert "我的閱讀筆記 等 2 則筆記" in out and "已產生簡報檔（12 張）" in out and "並存成筆記" in out
     assert "位置：" in out and "尚未編修" in out
 
 
@@ -180,3 +180,17 @@ def test_harness_notes_requires_notes(tmp_path):
     out = _harness(tmp_path, "claude-lit-notes-slides", "--fake-ok", "--select-items")
     assert "請選取 Zotero 筆記" in out
     assert "$ " not in out          # 沒有執行 CLI
+
+
+@needs_node
+def test_harness_notes_with_annotation_skipped(tmp_path):
+    """PR #9 Zotero 實測 A2：選取含 PDF 畫線時說明略過，不靜默"""
+    out = _harness(tmp_path, "claude-lit-notes-slides", "--fake-ok", "--select-annotations")
+    assert "略過 1 個不是筆記的項目" in out and "從注釋新增筆記" in out
+    assert '"--from-note" "NOTE0001" "NOTE0002"' in out
+
+
+@needs_node
+def test_harness_only_annotations(tmp_path):
+    out = _harness(tmp_path, "claude-lit-notes-slides", "--fake-ok", "--select-annotations", "--select-items")
+    assert "選取的是 PDF 畫線" in out and "$ " not in out

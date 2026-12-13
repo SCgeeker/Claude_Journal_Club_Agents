@@ -10,7 +10,13 @@
 | claude-lit：畫線候選 | 條目右鍵 | 畫線候選存成子筆記（多選時逐篇處理） |
 | claude-lit：轉成卡片 | 條目右鍵（可多選） | 畫線與筆記 → vault 卡片（預設 `act` profile） |
 | claude-lit：轉成卡片 | PDF 閱讀器右鍵 | 同上，對目前開啟的 PDF |
-| claude-lit：筆記轉簡報檔 | 條目右鍵（選取筆記，可多選） | 以選取的 Zotero 筆記為唯一來源產生簡報檔（不讀 PDF、不寫回 Zotero）；彈窗顯示輸出檔位置。未驗證：Actions & Tags 在選取筆記時是否顯示條目選單 |
+| claude-lit：筆記轉簡報檔 | 條目右鍵（選取筆記，可多選） | 以選取的 Zotero 筆記為唯一來源產生簡報檔，並存成第一個有書目的筆記所屬書目的子筆記（標籤 `claude-lit/notes-slides`，不覆寫摘要筆記與來源筆記）；彈窗顯示輸出檔位置 |
+
+> **個別 PDF 畫線不能直接執行**：選取範圍含 PDF 畫線（annotation）時，Zotero 10 不會建立外掛的右鍵選單，動作不會執行、也不會留下紀錄。請先選取畫線，用 Zotero 的「從注釋新增筆記」（Add Note from Annotations）做成筆記，再選該筆記執行。
+>
+> **2026-12-13 起「筆記轉簡報檔」的參數改變（加上 `--zotero-note`）**：請重新執行 `uv run zotero-lit actions` 並匯入。
+>
+> 執行紀錄 `output/logs/zotero-actions.log`：成功時記錄輸出檔、Zotero 筆記 key、批數與警告數。
 
 ## 安裝
 

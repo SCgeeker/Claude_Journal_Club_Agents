@@ -37,7 +37,12 @@
 - `slides --from-note NOTE [NOTE ...]`：以一則或多則 Zotero 筆記為唯一來源，不讀 PDF。MCP 的 `generate_slides` 加上對應參數 `zotero_notes`。
 - 右鍵動作新增「claude-lit：筆記轉簡報檔」：在 Zotero 選取筆記後執行，彈窗顯示輸出檔位置。
 - 來源是本工具產生且未經編修的筆記（摘要、畫線候選）時，發警告建議先編修，因為摘要的摘要會放大錯誤。
-- 只產生簡報檔，不寫回 Zotero，以免覆寫既有摘要筆記。
+- 筆記來自多篇論文時，主題列出所有論文、每篇加上出處標題，提示詞要求每篇都涵蓋並比較（2026-12-13 實測：未標出處時只寫了第一篇）。
+- **修訂（2026-12-13 維護者）**：原訂「只產生簡報檔，不寫回 Zotero」改為：`--zotero-note`（右鍵動作預設）時也存成第一個有書目的來源筆記所屬書目的子筆記。使用獨立標籤 `claude-lit/notes-slides`，不覆寫摘要筆記、不修改來源筆記；來源相同且未編修才覆寫，否則另建。
+
+### 3b. 簡報格式（2026-12-13 維護者補充）
+- 去除 Q&A、致謝、提問等結尾頁：提示詞禁止、解析後移除、Markdown 模板不再附加 Thank You。
+- `slides` 預設詳細程度改為 `comprehensive`（CLI、API、MCP、右鍵動作；`zettel` 不變），輸出上限提高到 32,000 token。
 
 ### 4. `slides-prompt` 退役
 標示停止開發；指定 `zotero_item` 時直接報錯，說明改用 `generate_slides`，不再回傳沒有論文內容的提示詞。
@@ -60,4 +65,4 @@
 - 修改：`api/slides.py`、`api/models.py`、`api/prompts.py`、`api/zotero_actions.py`、`resources/zotero_actions/action.js`、`cli/slides.py`、`cli/zettel.py`、`mcp_server/server.py`、README（雙語）、`usage_guide.jinja2`
 - 成本：一般長論文送進模型的文字最多約 2.4 倍；批次處理另加每批一次與合併一次的呼叫。用筆記產生簡報的用量則很低。
 - 風險：批次整理可能漏掉跨批的論證，合併時須保留各批的順序與章節。
-- **未驗證**：Actions & Tags 在選取筆記時是否會顯示條目選單、傳入的 `items` 是否含筆記，需本機實測；不行時仍可用指令與 MCP。
+- 已驗證（2026-12-13，Zotero 10.0.10）：選取筆記可執行右鍵動作。選取範圍含 PDF 畫線時 Zotero 不會建立外掛選單，動作根本不執行；README 註明先用「從注釋新增筆記」。

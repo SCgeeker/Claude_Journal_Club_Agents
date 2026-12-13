@@ -60,6 +60,7 @@ logger = logging.getLogger("claude_lit_workflow.api.zotero")
 
 SUMMARY_TAG = "claude-lit/summary"
 HIGHLIGHT_GUIDE_TAG = "claude-lit/highlight-guide"
+NOTES_SLIDES_TAG = "claude-lit/notes-slides"   # 筆記轉簡報；與摘要筆記分開，互不覆寫
 # 與 zettel 相同的上限（api.prompts._ZETTEL_MAX_CHARS）：整篇論文含討論都能進入挑選範圍
 _GUIDE_MAX_CHARS = 120000
 _ILLEGAL_FILENAME_CHARS = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
@@ -200,11 +201,12 @@ def _inline(text: str) -> str:
     return re.sub("\x00(\\d+)\x00", lambda m: maths[int(m.group(1))], out)
 
 
-def slides_to_note_html(title: str, slides: List[Dict[str, str]], *, provider: str = "") -> str:
+def slides_to_note_html(title: str, slides: List[Dict[str, str]], *, provider: str = "",
+                        heading: str = "簡報摘要") -> str:
     """把 parse_slides 的結果轉成 Zotero 筆記 HTML（標題頁略過，每張投影片一節）。"""
     stamp = datetime.now().strftime("%Y-%m-%d")
     parts = [
-        f"<h1>簡報摘要：{html.escape(title)}</h1>",
+        f"<h1>{html.escape(heading)}：{html.escape(title)}</h1>",
         f"<p><em>claude-lit 生成 · {stamp}{' · ' + html.escape(provider) if provider else ''}"
         f"（AI 產出，請對照原文）</em></p>",
     ]
@@ -282,13 +284,16 @@ def _unchanged_since_write(note: Dict[str, Any], rec: Dict[str, Any]) -> bool:
 
 
 def upsert_generated_note(
-    client: ZoteroClient, item_key: str, note_html: str, tag: str
+    client: ZoteroClient, item_key: str, note_html: str, tag: str,
+    *, sources: Optional[List[str]] = None,
 ) -> Tuple[str, bool]:
     """寫入工具生成的筆記；回傳 (筆記 key, 是否為覆寫)。
 
     本工具上次寫入的同類筆記（同書目、同標籤）若版本號仍與當時相同，表示沒被人改過，
     就直接覆寫；改過、找不到紀錄或 Zotero 拒絕（412）時一律另建新筆記，不動人改過的內容。
     寫入後的版本號記在 ~/.claude_lit/zotero_notes.json（可用 CLAUDE_LIT_STATE_DIR 改位置）。
+    sources：產生此筆記的來源筆記 key（筆記轉簡報用）；來源不同時不覆寫、另建新筆記，
+    來源筆記本身也絕不被覆寫。
     """
     state = _load_note_state()
     notes = _zotero_call(client.children, item_key, item_type="note")
@@ -296,6 +301,8 @@ def upsert_generated_note(
         rec = state.get(note.get("key", ""))
         tags = {t.get("tag") for t in note.get("tags") or []}
         if not rec or tag not in tags or rec.get("tag") != tag:
+            continue
+        if sources is not None and (note.get("key") in sources or rec.get("sources") != sources):
             continue
         if not _unchanged_since_write(note, rec):
             continue  # 人改過
@@ -312,6 +319,8 @@ def upsert_generated_note(
         version = None
     if version is not None:
         state[key] = {"parent": item_key, "tag": tag, "version": version, "text_hash": note_text_hash(note_html)}
+        if sources is not None:
+            state[key]["sources"] = sources
         _save_note_state(state)
     return key, updated
 
@@ -326,7 +335,7 @@ def save_slides_note(
 
 # ── Zotero 筆記 → 簡報來源 ───────────────────────────────────────────────────
 
-GENERATED_NOTE_TAGS = (SUMMARY_TAG, HIGHLIGHT_GUIDE_TAG)
+GENERATED_NOTE_TAGS = (SUMMARY_TAG, HIGHLIGHT_GUIDE_TAG, NOTES_SLIDES_TAG)
 _BLOCK_TAGS = {"p", "div", "blockquote", "section", "article", "figure", "figcaption", "table", "hr"}
 
 
@@ -408,12 +417,28 @@ def note_html_to_text(note_html: str) -> Tuple[str, int]:
 
 
 @dataclass
+class NoteSource:
+    """一則來源筆記與它所屬的書目。"""
+
+    key: str
+    parent_key: Optional[str]
+    label: str          # 出處：作者 (年份). 題名；獨立筆記為筆記標題
+    title: str          # 書目題名（獨立筆記為筆記第一行）
+
+
+@dataclass
 class NotesInput:
     title: str
     text: str
     note_keys: List[str]
-    parent_key: Optional[str]
+    parent_key: Optional[str]          # 第一個有書目的筆記所屬書目（存成 Zotero 筆記的位置）
     warnings: List[str]
+    sources: List[NoteSource]
+    paper_count: int = 1               # 涉及的書目數（獨立筆記各算一篇）
+
+    @property
+    def multi_paper(self) -> bool:
+        return self.paper_count > 1
 
 
 def _is_unedited_generated(note: Dict[str, Any]) -> bool:
@@ -428,19 +453,42 @@ def _is_unedited_generated(note: Dict[str, Any]) -> bool:
     return True
 
 
+def _first_author(item: Dict[str, Any]) -> str:
+    authors = [c for c in item.get("creators") or [] if c.get("creatorType", "author") == "author"]
+    if not authors:
+        return ""
+    last = authors[0].get("lastName") or authors[0].get("name") or ""
+    if len(authors) == 2:
+        last += " & " + (authors[1].get("lastName") or authors[1].get("name") or "")
+    elif len(authors) > 2:
+        last += " et al."
+    return last
+
+
+def paper_label(item: Dict[str, Any]) -> str:
+    """出處標題：作者 (年份). 題名。"""
+    author, year, title = _first_author(item), _year(item), item.get("title") or item.get("key", "")
+    head = " ".join(x for x in (author, f"({year})" if year else "") if x)
+    return f"{head}. {title}" if head else title
+
+
 def read_zotero_notes(refs: List[str], client: ZoteroClient) -> NotesInput:
     """讀取一則或多則 Zotero 筆記（依指定順序），轉成簡報來源文字。不讀 PDF。
+
+    筆記來自多篇論文時，主題列出所有論文，每篇的筆記前加上出處標題（作者、年份、題名），
+    同一篇的筆記排在一起（依各篇第一則筆記的選取順序）。
 
     Raises:
         ZoteroError: key 無效、不是筆記，或筆記沒有文字
     """
     from claude_lit.integrations.zotero_client import parse_item_ref
 
-    texts: List[str] = []
+    texts: Dict[str, List[str]] = {}
+    order: List[str] = []          # 各篇（書目 key 或獨立筆記 key）首次出現的順序
+    sources: List[NoteSource] = []
     keys: List[str] = []
     warnings: List[str] = []
-    parent_key: Optional[str] = None
-    first_line = ""
+    parents: Dict[str, Dict[str, Any]] = {}
     for ref in refs:
         key = parse_item_ref(ref)
         if not key:
@@ -448,6 +496,8 @@ def read_zotero_notes(refs: List[str], client: ZoteroClient) -> NotesInput:
                 f"「{ref}」不是 Zotero 筆記的 key",
                 hint="請給 8 碼的筆記 key 或 zotero://select 連結（在 Zotero 選取筆記後執行右鍵動作即可）",
             )
+        if key in keys:
+            continue
         note = _zotero_call(client.get_item, key)
         if note.get("itemType") != "note":
             raise ZoteroError(
@@ -463,21 +513,67 @@ def read_zotero_notes(refs: List[str], client: ZoteroClient) -> NotesInput:
             warnings.append(
                 f"筆記 {key} 是本工具產生、尚未編修的筆記；摘要的摘要會放大錯誤，建議先對照原文編修再產生簡報"
             )
-        if parent_key is None and note.get("parentItem"):
-            parent_key = note["parentItem"]
-        if not first_line:
-            first_line = text.splitlines()[0].lstrip("#").strip()
-        texts.append(text)
+        parent = note.get("parentItem")
+        first_line = text.splitlines()[0].lstrip("#").strip()
+        if parent and parent not in parents:
+            try:
+                parents[parent] = _zotero_call(client.get_item, parent)
+            except ZoteroError:
+                parents[parent] = {"key": parent}
+        if parent:
+            item = parents[parent]
+            src = NoteSource(key, parent, paper_label(item), item.get("title") or first_line or key)
+        else:
+            src = NoteSource(key, None, first_line or key, first_line or key)
+        group = parent or key
+        if group not in texts:
+            texts[group] = []
+            order.append(group)
+        texts[group].append(text)
+        sources.append(src)
         keys.append(key)
 
-    title = ""
-    if parent_key:
-        try:
-            title = _zotero_call(client.get_item, parent_key).get("title") or ""
-        except ZoteroError:
-            title = ""
-    title = title or first_line or keys[0]
-    return NotesInput(title, "\n\n---\n\n".join(texts), keys, parent_key, warnings)
+    by_group = {s.parent_key or s.key: s for s in reversed(sources)}   # 各篇第一則筆記
+    parent_key = next((s.parent_key for s in sources if s.parent_key), None)
+    if len(order) == 1:
+        title = sources[0].title
+        body = "\n\n---\n\n".join(texts[order[0]])
+    else:
+        title = "；".join(by_group[g].label for g in order)
+        body = "\n\n".join(
+            f"# 論文 {i}：{by_group[g].label}\n\n" + "\n\n---\n\n".join(texts[g])
+            for i, g in enumerate(order, 1)
+        )
+    return NotesInput(title, body, keys, parent_key, warnings, sources, len(order))
+
+
+def notes_slides_html(title: str, slides: List[Dict[str, str]], notes: "NotesInput",
+                      *, provider: str = "") -> str:
+    """筆記轉簡報的 Zotero 筆記：簡報內容之後列出來源筆記與論文。"""
+    body = slides_to_note_html(title, slides, provider=provider, heading="簡報（由筆記產生）")
+    items = "".join(
+        f"<li>{html.escape(s.label)}（筆記 {html.escape(s.key)}）</li>" for s in notes.sources
+    )
+    return body + f"\n<h2>來源筆記</h2>\n<ul>{items}</ul>"
+
+
+def save_notes_slides_note(
+    client: ZoteroClient, notes: "NotesInput", title: str, slides: List[Dict[str, str]],
+    *, provider: str = "",
+) -> Tuple[Optional[str], bool, Optional[str]]:
+    """存成第一個有書目的來源筆記所屬書目的子筆記。回傳 (筆記 key, 是否覆寫, 警告)。
+
+    使用獨立標籤，不覆寫摘要筆記；只在來源筆記相同且上次產生的筆記沒被編修時覆寫，
+    其餘情況另建新筆記。來源筆記本身不會被修改。
+    """
+    if not notes.parent_key:
+        return None, False, "來源都是獨立筆記（沒有所屬書目），只產生簡報檔，未存成 Zotero 筆記"
+    note_html = notes_slides_html(title, slides, notes, provider=provider)
+    key, updated = upsert_generated_note(
+        client, notes.parent_key, note_html, NOTES_SLIDES_TAG,
+        sources=list(notes.note_keys),
+    )
+    return key, updated, None
 
 
 # ── 1b：畫線候選提示 ──────────────────────────────────────────────────────────

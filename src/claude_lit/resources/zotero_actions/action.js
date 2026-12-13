@@ -11,7 +11,7 @@ const WRAP = 56;   // 彈窗每行最多顯示寬度（中文字算 2）
 function buildArgs(keys) {
   if (CONFIG.action === "slides") return ["slides", "--zotero", keys[0], "--zotero-note", "--json"];
   if (CONFIG.action === "highlights") return ["zotero-lit", "highlights", keys[0], "--note", "--json"];
-  if (CONFIG.action === "note-slides") return ["slides", "--from-note", ...keys, "--json"];
+  if (CONFIG.action === "note-slides") return ["slides", "--from-note", ...keys, "--zotero-note", "--json"];
   const args = ["zotero-lit", "cards", ...keys, "--json"];
   if (CONFIG.profile) args.push("--profile", CONFIG.profile);
   return args;
@@ -199,7 +199,9 @@ function describe(r, titles) {
 function summary(r) {
   if (CONFIG.action === "cards") return `新增 ${r.created}、保留 ${r.skipped}${r.orphans && r.orphans.length ? "、孤兒 " + r.orphans.length : ""}`;
   if (CONFIG.action === "highlights") return `候選 ${r.candidate_count ?? "?"} 段，已存成筆記`;
-  if (CONFIG.action === "note-slides") return `已產生簡報檔（${r.slide_count ?? "?"} 張）`;
+  if (CONFIG.action === "note-slides") {
+    return `已產生簡報檔（${r.slide_count ?? "?"} 張）` + (r.zotero_note_key ? "，並存成筆記" : "");
+  }
   return (r.batches > 1 ? `分 ${r.batches} 批整理，` : "") + "摘要已存成筆記";
 }
 
@@ -222,7 +224,7 @@ function noteTitle(t) {
   try { return t.getNoteTitle(); } catch (e) { return null; }
 }
 
-async function run(targets) {
+async function run(targets, notices = []) {
   const keys = targets.map(t => t.key);
   const titles = {};
   for (const t of targets) {
@@ -262,8 +264,8 @@ async function run(targets) {
     return;
   }
   const results = res.results || [res];
-  const hasWarn = results.some(r => (r.warnings || []).length);
-  const lines = results.flatMap(r => describe(r, titles));
+  const hasWarn = notices.length || results.some(r => (r.warnings || []).length);
+  const lines = [...notices.map(n => "⚠ " + n), ...results.flatMap(r => describe(r, titles))];
   if (!res.ok) lines.push("完整訊息見 " + LOG);
   popup(CONFIG.title, lines, res.ok && !hasWarn ? 10000 : 0);   // 有錯誤或警告時不自動關閉
   if (CONFIG.openObsidian && res.ok) {
@@ -286,11 +288,20 @@ if (CONFIG.mode === "reader") {
   if (typeof items === "undefined" || !items || !items.length) return;
   if (CONFIG.mode === "notes") {
     const notes = noteTargets(items);
+    const isAnno = (it) => it && typeof it.isAnnotation === "function" && it.isAnnotation();
+    const annos = items.filter(isAnno).length;
+    const ANNO_HINT = "PDF 畫線請先用 Zotero 的「從注釋新增筆記」（Add Note from Annotations）做成筆記，再選該筆記";
     if (!notes.length) {
-      popup(CONFIG.title, ["請選取 Zotero 筆記再執行", "（選取的是書目或附件；要從書目產生摘要請用「claude-lit：摘要筆記」）"]);
+      popup(CONFIG.title, annos
+        ? ["選取的是 PDF 畫線，不是筆記", ANNO_HINT]
+        : ["請選取 Zotero 筆記再執行", "（選取的是書目或附件；要從書目產生摘要請用「claude-lit：摘要筆記」）"], 0);
       return;
     }
-    await run(notes);
+    const skipped = items.length - notes.length;
+    const notices = skipped
+      ? [`略過 ${skipped} 個不是筆記的項目` + (annos ? `（含 ${annos} 個 PDF 畫線；${ANNO_HINT}）` : "")]
+      : [];
+    await run(notes, notices);
     return;
   }
   const targets = uniqueTargets(items);

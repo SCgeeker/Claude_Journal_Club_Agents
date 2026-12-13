@@ -45,9 +45,15 @@ Please write all content in English.
 • [重點3]
 {% if detail_level in ["detailed", "comprehensive"] %}
 • [重點4]
+• [重點5]
+{% endif %}
+{% if detail_level == "detailed" %}
+• [重點6（視需要）]
 {% endif %}
 {% if detail_level == "comprehensive" %}
-• [重點5]
+• [重點6]
+• [重點7（視需要）]
+• [重點8（視需要）]
 {% endif %}
 
 ===投影片2===
@@ -73,8 +79,12 @@ Please write all content in English.
 6. 以使用者設定的輸出語言為主；技術性關鍵術語須附英文原文並加粗（如：**情境學習 in-context learning**）
 {% if source_type == "zotero_note" %}
 7. 內容來自讀者自己的閱讀筆記。依筆記的結構與重點安排投影片；筆記沒有涵蓋的部分（如方法細節、數據）不要自行補寫。
+{% if paper_count and paper_count > 1 %}
+   筆記來自 {{ paper_count }} 篇論文（各以「# 論文 N：出處」標示）：每一篇都要有自己的投影片，並至少有一張比較或整合各篇的投影片；不可只寫其中一篇。
+{% endif %}
 {% elif source_type == "web_url" %}
 7. 此內容來自一般網頁（非學術論文）。投影片應圍繞：主要論點、支持論據、實際意涵、批判性反思。無需強求「研究方法」或「統計結果」架構。
 {% else %}
 7. Journal Club應包含：研究背景、研究方法、主要發現、結論與討論等部分
 {% endif %}
+8. 最後一張必須是內容投影片（結論或研究限制）。**不要**加入 Q&A、致謝、謝謝聆聽、提問、待討論問題、Journal Club 討論題等結尾頁。

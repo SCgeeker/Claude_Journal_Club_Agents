@@ -11,7 +11,8 @@
 
 - **Zotero 閱讀流程** (`uv run zotero-lit`): 畫線候選提示、Zotero 畫線 → 卡片（vault profile）、右鍵動作匯入檔
 - **簡報檔與摘要筆記** (`uv run slides --zotero`): 版面感知抽取（`api.zotero.extract_pdf`）、參考文獻只從正文剝除、長論文分批（`api/slide_input.py`，`--max-chars`／`SLIDES_MAX_CHARS`，預設 120,000、最多 6 批）
-- **筆記轉簡報檔** (`uv run slides --from-note`): Zotero 筆記為唯一來源，不讀 PDF、不寫回 Zotero
+- **筆記轉簡報檔** (`uv run slides --from-note [--zotero-note]`): Zotero 筆記為唯一來源，不讀 PDF；多篇論文逐篇涵蓋；`--zotero-note` 存成子筆記（標籤 `claude-lit/notes-slides`，不改來源筆記）
+- **簡報格式**：`slides` 預設 `comprehensive`；不加 Q&A／致謝／提問結尾頁（`api.slides.drop_closing_slides`）
 - **設定助手** (`uv run setup`): 偵測 LLM 連線、給出設定建議
 - **使用嚮導** (`uv run guide`): 導出工具使用說明，或用指定 LLM 依需求回覆建議指令
 - **MCP server** (`uv run mcp-server`): 以 MCP 曝露工具給任何 LLM 平台（stdio + HTTP）

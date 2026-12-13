@@ -9,6 +9,8 @@
 //   --no-path     假裝系統 PATH 找不到 uv
 //   --fake-error  不呼叫 CLI，用假的「主筆記已存在」錯誤測彈窗
 //   --select-items  筆記轉簡報檔：改為選取書目（測「請選取筆記」）；預設選取兩則筆記
+//   --select-annotations  筆記轉簡報檔：選取兩則筆記加一個 PDF 畫線（測「略過」提示）；
+//                         搭配 --select-items 時只選畫線
 // ITEM 預設 ABCD1234，可用環境變數 CLAUDE_LIT_ITEM 指定。
 import fs from "fs";
 import os from "os";
@@ -54,7 +56,7 @@ const selectNotes = notesAction && !flag("--select-items");
 const fakeResult = notesAction
   ? { ok: true, action: "slides", item: "NOTE0001,NOTE0002", topic: "Fake paper", slide_count: 12,
       output_files: ["/repo/output/Fake paper_modern_academic_20261213.md"],
-      zotero_source_notes: ["NOTE0001", "NOTE0002"],
+      zotero_source_notes: ["NOTE0001", "NOTE0002"], zotero_note_key: "NOTE0009", zotero_item_key: "ABCD1234",
       warnings: ["筆記 NOTE0002 是本工具產生、尚未編修的筆記；摘要的摘要會放大錯誤，建議先對照原文編修再產生簡報"] }
   : fakeError
   ? { ok: false, action: "cards", results: [{ ok: false, item: itemKey,
@@ -120,8 +122,12 @@ const regular = { key: itemKey, parentID: null, libraryID: 1, isRegularItem: () 
 const attachment = { key: "PDF00001", parentID: 7, libraryID: 1, isRegularItem: () => false };
 const note = (key, title) => ({ key, parentID: 7, libraryID: 1, isRegularItem: () => false, isNote: () => true,
                                 getNoteTitle: () => title, getField: () => title });
+const annotation = { key: "ANNO0001", parentID: 8, libraryID: 1, isRegularItem: () => false,
+                     isNote: () => false, isAnnotation: () => true };
+const withAnnos = flag("--select-annotations");
 const items = reader ? undefined
-  : selectNotes ? [note("NOTE0001", "我的閱讀筆記"), note("NOTE0002", "簡報摘要")]
+  : notesAction && withAnnos && flag("--select-items") ? [annotation]
+  : selectNotes ? [note("NOTE0001", "我的閱讀筆記"), note("NOTE0002", "簡報摘要"), ...(withAnnos ? [annotation] : [])]
   : [regular, attachment];
 const item = reader ? attachment : undefined;
 

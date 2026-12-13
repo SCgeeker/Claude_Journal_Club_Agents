@@ -60,7 +60,9 @@
 - **THEN** 不呼叫 LLM，說明長度並建議改用 Zotero 筆記產生
 
 ### Requirement: 由 Zotero 筆記產生簡報檔
-`SlideRequest` MUST 接受一則或多則 Zotero 筆記作為唯一來源（與其他來源互斥），依指定順序合併內容，不讀取 PDF。此來源 MUST 只輸出簡報檔，MUST NOT 寫回 Zotero。來源是本工具產生且未經編修的筆記時，`warnings` MUST 建議先編修再使用。
+`SlideRequest` MUST 接受一則或多則 Zotero 筆記作為唯一來源（與其他來源互斥），依指定順序合併內容，不讀取 PDF。筆記來自多篇論文時，主題 MUST 列出所有論文，每篇的筆記 MUST 以出處標題（作者、年份、題名）分隔，提示詞 MUST 要求每篇都涵蓋並有比較或整合；同一篇的多則筆記不加出處標題。來源是本工具產生且未經編修的筆記時，`warnings` MUST 建議先編修再使用。
+
+指定 `zotero_note=True` 時，簡報 MUST 也存成第一個有所屬書目的來源筆記所屬書目的子筆記，使用獨立標籤 `claude-lit/notes-slides`，筆記內 MUST 列出來源筆記與論文。系統 MUST NOT 修改來源筆記，MUST NOT 覆寫摘要筆記；只有來源筆記相同且上次產生的筆記未經編修時才覆寫，否則另建新筆記。來源都是獨立筆記時 MUST 只產生簡報檔並在 `warnings` 說明。
 
 #### Scenario: 指定一則自己寫的筆記
 - **WHEN** 以 `--from-note NOTEKEY` 執行
@@ -74,9 +76,39 @@
 - **WHEN** 指定的 key 不是筆記，或筆記沒有文字內容
 - **THEN** 不呼叫 LLM，回報是哪一則筆記有問題
 
-#### Scenario: 同時要求寫回 Zotero
-- **WHEN** 同時指定筆記來源與 `zotero_note=True`
-- **THEN** request 驗證失敗
+#### Scenario: 多篇論文的筆記
+- **WHEN** 指定兩篇論文各一則筆記
+- **THEN** 主題列出兩篇，送進模型的內容以「論文 1：出處」「論文 2：出處」分段，提示詞要求每篇都有投影片並有比較
+
+#### Scenario: 筆記轉簡報也存成 Zotero 筆記
+- **WHEN** 以 `--from-note NOTE1 NOTE2 --zotero-note` 執行，NOTE1 屬於書目 A
+- **THEN** 產生簡報檔，並在書目 A 下新增帶 `claude-lit/notes-slides` 標籤的筆記，內容列出 NOTE1、NOTE2 與其論文；NOTE1、NOTE2 與 A 的摘要筆記都不變
+
+#### Scenario: 以相同來源重跑
+- **WHEN** 以相同的來源筆記再執行一次，上次產生的筆記未經編修
+- **THEN** 覆寫上次產生的筆記；來源不同或已編修時另建新筆記
+
+#### Scenario: 來源都是獨立筆記
+- **WHEN** 指定的筆記都沒有所屬書目且要求存成筆記
+- **THEN** 只產生簡報檔，`warnings` 說明未存成 Zotero 筆記
+
+### Requirement: 簡報不含結尾頁
+簡報 MUST 以內容投影片（結論或研究限制）結束。提示詞 MUST 禁止 Q&A、致謝、提問、待討論問題等結尾頁；解析後 MUST 移除標題符合這類結尾頁的最後幾張，MUST NOT 移除「綜合討論」等內容頁。Markdown 輸出 MUST NOT 附加 Thank You 頁。
+
+#### Scenario: 模型加上提問頁
+- **WHEN** 模型輸出的最後一張是「Journal Club 綜合討論與提問」
+- **THEN** 輸出的簡報不含該頁
+
+#### Scenario: 論文的綜合討論
+- **WHEN** 最後一張標題是「綜合討論」
+- **THEN** 保留
+
+### Requirement: 預設最詳細
+`slides` 的 CLI、API、MCP 與右鍵動作 MUST 預設 `comprehensive` 詳細程度；輸出上限 MUST 足以容納此模式的 15 張投影片與模型的思考 token。
+
+#### Scenario: 未指定 detail
+- **WHEN** 執行 `slides --zotero ITEM` 未指定 `--detail`
+- **THEN** 以 comprehensive 生成
 
 ### Requirement: 不回傳沒有論文內容的提示詞
 `render_slides_prompt` 收到 `zotero_item` 或 Zotero 筆記來源時 MUST 報錯並說明改用 `generate_slides`，MUST NOT 回傳缺少來源內容的提示詞。

@@ -66,11 +66,9 @@ style: |
 > **備註**: {{ slide.notes }}
 {% endif %}
 
+{% if not loop.last %}
 ---
 
+{% endif %}
 {% endfor %}
-
-<!-- _class: end -->
-# Thank You
-
-{% if contact %}{{ contact }}{% endif %}
+{# 不加 Thank You／Q&A 結尾頁：最後一張是內容（結論或研究限制） #}

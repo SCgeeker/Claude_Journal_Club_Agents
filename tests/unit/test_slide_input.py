@@ -275,7 +275,8 @@ class TestNotes:
         monkeypatch.setenv("CLAUDE_LIT_STATE_DIR", str(tmp_path))
         res = zmod.read_zotero_notes(["NOTE0003", "NOTE0001"], NoteClient(NOTES))
         assert res.text.index("獨立筆記標題") < res.text.index("我的筆記")
-        assert res.title == "Perceptual symbol systems"   # 取自第一則有所屬書目的筆記
+        assert res.parent_key == "ABCD1234"               # 第一個有所屬書目的筆記
+        assert res.paper_count == 2                        # 獨立筆記各算一篇
         assert any("圖片" in w for w in res.warnings)
 
     def test_standalone_note_title(self, tmp_path, monkeypatch):
@@ -317,8 +318,7 @@ class TestNotes:
         assert not res.warnings
 
     def test_validation(self):
-        with pytest.raises(ValueError, match="不寫回"):
-            SlideRequest(zotero_notes=["NOTE0001"], zotero_note=True)
+        assert SlideRequest(zotero_notes=["NOTE0001"], zotero_note=True).zotero_note   # B3：可存成筆記
         with pytest.raises(ValueError):
             SlideRequest(zotero_notes=["NOTE0001"], zotero_item="ABCD1234")
         with pytest.raises(ValueError):
@@ -532,3 +532,206 @@ class TestUndecodableShareCountsGlyphs:
         text = "(cid:133)(cid:72)(cid:3)(cid:88) " * 2000 + "Readable title only. " * 20
         with pytest.raises(ExtractionError):
             zmod._check_undecodable(text)
+
+
+# ── PR #9 Zotero 實測後的修正與補充需求 ───────────────────────────────────────
+
+
+class MemClient(NoteClient):
+    """記憶體中的 Zotero：可讀書目與筆記、建立子筆記、PATCH（帶版本號檢查）。"""
+
+    def __init__(self, items):
+        super().__init__({k: dict(v) for k, v in items.items()})
+        self.n = 0
+
+    def children(self, key, item_type=None):
+        return [v for v in self.items.values()
+                if v.get("parentItem") == key and (item_type is None or v.get("itemType") == item_type)]
+
+    def create_child_note(self, parent, html, tags):
+        self.n += 1
+        key = f"GEN0000{self.n}"
+        self.items[key] = {"key": key, "itemType": "note", "parentItem": parent, "note": html,
+                           "version": 100 + self.n, "tags": [{"tag": t} for t in tags]}
+        return key
+
+    def update_note(self, key, html, version):
+        if self.items[key]["version"] != version:
+            return False
+        self.items[key]["note"] = html
+        self.items[key]["version"] += 1
+        return True
+
+
+PAPERS = {
+    **NOTES,
+    "BOCA2022": {"key": "BOCA2022", "itemType": "journalArticle", "title": "Visual imagery and reading",
+                 "date": "2022", "creators": [{"creatorType": "author", "lastName": "Bocanegra"},
+                                              {"creatorType": "author", "lastName": "Poletiek"},
+                                              {"creatorType": "author", "lastName": "Zwaan"}]},
+    "IWAN2026": {"key": "IWAN2026", "itemType": "journalArticle", "title": "Embodied numbers",
+                 "date": "2026-01", "creators": [{"creatorType": "author", "lastName": "Iwan"}]},
+    "NOTEBOC1": {"key": "NOTEBOC1", "itemType": "note", "parentItem": "BOCA2022", "version": 3, "tags": [],
+                 "note": "<h1>畫線</h1><p>Bocanegra 的重點</p>"},
+    "NOTEBOC2": {"key": "NOTEBOC2", "itemType": "note", "parentItem": "BOCA2022", "version": 3, "tags": [],
+                 "note": "<p>Bocanegra 的第二則</p>"},
+    "NOTEIWA1": {"key": "NOTEIWA1", "itemType": "note", "parentItem": "IWAN2026", "version": 3, "tags": [],
+                 "note": "<h1>摘要</h1><p>Iwan 的重點</p>"},
+}
+
+
+class TestMultiPaperNotes:
+    """A1：多篇論文的筆記合併時每一篇都要涵蓋"""
+
+    def test_sources_labelled_and_grouped(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("CLAUDE_LIT_STATE_DIR", str(tmp_path))
+        res = zmod.read_zotero_notes(["NOTEBOC1", "NOTEIWA1", "NOTEBOC2"], NoteClient(PAPERS))
+        assert res.paper_count == 2 and res.multi_paper
+        assert "Bocanegra et al. (2022). Visual imagery and reading" in res.title
+        assert "Iwan (2026). Embodied numbers" in res.title
+        t = res.text
+        assert t.index("# 論文 1：Bocanegra et al. (2022)") < t.index("Bocanegra 的重點") \
+            < t.index("Bocanegra 的第二則") < t.index("# 論文 2：Iwan (2026)") < t.index("Iwan 的重點")
+        assert res.parent_key == "BOCA2022"
+
+    def test_same_paper_unchanged(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("CLAUDE_LIT_STATE_DIR", str(tmp_path))
+        res = zmod.read_zotero_notes(["NOTEBOC1", "NOTEBOC2"], NoteClient(PAPERS))
+        assert res.paper_count == 1 and res.title == "Visual imagery and reading"
+        assert "# 論文" not in res.text
+
+    def test_prompt_requires_every_paper(self):
+        from claude_lit.generators import SlideMaker
+        mk = SlideMaker(llm_provider="ollama")
+        multi = mk.generate_prompt(topic="t", pdf_content="x", source_type="zotero_note", paper_count=2)
+        single = mk.generate_prompt(topic="t", pdf_content="x", source_type="zotero_note")
+        assert "每一篇都要有自己的投影片" in multi and "每一篇都要有自己的投影片" not in single
+
+    def test_generate_passes_paper_count(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("CLAUDE_LIT_STATE_DIR", str(tmp_path))
+        FakeMaker.calls = []
+        FakeMaker.fail_on = None
+        monkeypatch.setattr(smod, "SlideMaker", FakeMaker)
+        smod.generate_slides(SlideRequest(zotero_notes=["NOTEBOC1", "NOTEIWA1"], output_path=tmp_path / "s.md"),
+                             zotero_client=NoteClient(PAPERS))
+        assert FakeMaker.last_prompt["paper_count"] == 2
+
+
+class TestClosingSlides:
+    """B1：去除 Q&A、致謝、提問等結尾頁"""
+
+    @staticmethod
+    def _s(title):
+        return {"title": "投影片9", "content": f"標題：{title}\n內容：\n• x", "type": "content"}
+
+    @pytest.mark.parametrize("title", ["Journal Club 綜合討論與提問", "Q&A", "謝謝聆聽", "Thank You",
+                                       "Questions?", "待討論問題", "致謝"])
+    def test_closing_removed(self, title):
+        assert len(smod.drop_closing_slides([self._s("結論"), self._s(title)])) == 1
+
+    @pytest.mark.parametrize("title", ["綜合討論", "研究限制與未來方向", "Open Questions and Limitations",
+                                       "Endogenous attention"])
+    def test_content_kept(self, title):
+        assert len(smod.drop_closing_slides([self._s("結論"), self._s(title)])) == 2
+
+    def test_markdown_has_no_thank_you(self, tmp_path):
+        from claude_lit.generators import SlideMaker
+        mk = SlideMaker(llm_provider="ollama")
+        out = mk.create_markdown([self._s("結論")], str(tmp_path / "s.md"), title="t")
+        text = Path(out).read_text(encoding="utf-8")
+        assert "Thank You" not in text and "結論" in text
+        assert not text.rstrip().endswith("---")
+
+    def test_prompt_forbids_closing(self):
+        from claude_lit.generators import SlideMaker
+        p = SlideMaker(llm_provider="ollama").generate_prompt(topic="t", pdf_content="x")
+        assert "不要**加入 Q&A" in p
+
+
+class TestComprehensiveDefault:
+    """B2：預設最詳細，輸出上限足夠"""
+
+    def test_defaults(self):
+        assert SlideRequest(zotero_item="ABCD1234").detail.value == "comprehensive"
+
+    def test_max_tokens(self):
+        assert smod._compute_max_tokens(15, "comprehensive") > 16000
+        assert smod._compute_max_tokens(30, "comprehensive") == smod._MAX_TOKENS_CAP >= 32000
+
+    def test_bullets_match_style_description(self):
+        from claude_lit.generators import SlideMaker
+        p = SlideMaker(llm_provider="ollama").generate_prompt(topic="t", detail_level="comprehensive")
+        assert "[重點8" in p and "6-8" in p
+
+
+class TestNotesSlidesSaved:
+    """B3：筆記轉簡報也存成 Zotero 筆記（獨立標籤，不覆寫摘要與來源筆記）"""
+
+    SLIDES = [{"title": "投影片1", "content": "標題：重點\n內容：\n• 一", "type": "content"}]
+
+    def _save(self, client, keys):
+        notes = zmod.read_zotero_notes(keys, client)
+        return zmod.save_notes_slides_note(client, notes, notes.title, self.SLIDES, provider="fake")
+
+    def test_saved_under_first_parent_with_sources(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("CLAUDE_LIT_STATE_DIR", str(tmp_path))
+        c = MemClient(PAPERS)
+        key, updated, warn = self._save(c, ["NOTE0003", "NOTEIWA1", "NOTEBOC1"])
+        note = c.items[key]
+        assert not updated and warn is None
+        assert note["parentItem"] == "IWAN2026"            # 第一則是獨立筆記 → 第一個有書目的
+        assert note["tags"] == [{"tag": zmod.NOTES_SLIDES_TAG}]
+        assert "來源筆記" in note["note"] and "NOTEBOC1" in note["note"] and "Iwan (2026)" in note["note"]
+
+    def test_overwrite_only_same_sources_unedited(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("CLAUDE_LIT_STATE_DIR", str(tmp_path))
+        c = MemClient(PAPERS)
+        before = {k: dict(v) for k, v in c.items.items()}
+        k1, _, _ = self._save(c, ["NOTEBOC1", "NOTEBOC2"])
+        k2, up2, _ = self._save(c, ["NOTEBOC1", "NOTEBOC2"])
+        assert (k2, up2) == (k1, True)                     # 同來源、未編修 → 覆寫
+        k3, up3, _ = self._save(c, ["NOTEBOC1"])
+        assert k3 != k1 and not up3                        # 來源不同 → 另建
+        c.items[k1]["note"] += "<p>我的補充</p>"
+        c.items[k1]["version"] += 1
+        k4, up4, _ = self._save(c, ["NOTEBOC1", "NOTEBOC2"])
+        assert k4 not in (k1, k3) and not up4              # 人改過 → 另建
+        for k, v in before.items():                        # 來源筆記與其他筆記都沒被動到
+            assert c.items[k] == v
+
+    def test_summary_note_not_overwritten(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("CLAUDE_LIT_STATE_DIR", str(tmp_path))
+        c = MemClient(PAPERS)
+        sk, _ = zmod.upsert_generated_note(c, "BOCA2022", "<p>摘要</p>", zmod.SUMMARY_TAG)
+        self._save(c, ["NOTEBOC1"])
+        self._save(c, ["NOTEBOC1"])
+        assert c.items[sk]["note"] == "<p>摘要</p>"
+
+    def test_generated_notes_slides_warns_as_source(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("CLAUDE_LIT_STATE_DIR", str(tmp_path))
+        c = MemClient(PAPERS)
+        k, _, _ = self._save(c, ["NOTEBOC1"])
+        res = zmod.read_zotero_notes([k], c)
+        assert any("尚未編修" in w for w in res.warnings)
+        # 以它為來源再產生一次：不會覆寫來源筆記本身
+        k2, updated, _ = self._save(c, [k])
+        assert k2 != k and not updated
+
+    def test_standalone_only_no_write(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("CLAUDE_LIT_STATE_DIR", str(tmp_path))
+        c = MemClient(PAPERS)
+        key, updated, warn = self._save(c, ["NOTE0003"])
+        assert key is None and "只產生簡報檔" in warn
+
+    def test_generate_slides_writes_note(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("CLAUDE_LIT_STATE_DIR", str(tmp_path))
+        FakeMaker.calls = []
+        FakeMaker.fail_on = None
+        monkeypatch.setattr(smod, "SlideMaker", FakeMaker)
+        c = MemClient(PAPERS)
+        res = smod.generate_slides(
+            SlideRequest(zotero_notes=["NOTEBOC1"], zotero_note=True, output_path=tmp_path / "s.md"),
+            zotero_client=c,
+        )
+        assert res.zotero_note_key and res.zotero_item_key == "BOCA2022"
+        assert c.items[res.zotero_note_key]["tags"] == [{"tag": zmod.NOTES_SLIDES_TAG}]
