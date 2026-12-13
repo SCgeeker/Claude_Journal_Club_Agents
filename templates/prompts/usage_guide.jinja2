@@ -36,7 +36,7 @@ Claude Lit Workflow 從 PDF / URL / 主題生成學術投影片與 Zettelkasten 
 ## 供應商與 NVIDIA 任務分流
 
 - `--llm-provider` 預設 auto（自動選可用者）。先執行 `uv run setup` 確認哪些可用。
-- NVIDIA NIM 為學術大模型：`--llm-provider nvidia` 未指定 `--model` 時，slides 自動用 nemotron-ultra-253b、zettel 自動用 qwen3-next-thinking（253B 回應較慢）。
+- NVIDIA NIM：`--llm-provider nvidia` 未指定 `--model` 時用 nvidia/nemotron-3-ultra-550b-a55b。NVIDIA 會定期停用模型，出現 410 時以 `--model` 改用其他模型。
 
 # 可用選項清單
 
