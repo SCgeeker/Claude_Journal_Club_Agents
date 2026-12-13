@@ -9,7 +9,8 @@
 {% else %}
 參考論文內容（請優先依據以下論文內容撰寫簡報）：
 {% endif %}
-{{ pdf_content | truncate(max_content_chars or 50000) }}
+{# max_content_chars：0 = 不截斷（Zotero 來源由程式控制長度）；未指定 = 舊來源的 50000 #}
+{{ pdf_content if max_content_chars == 0 else (pdf_content | truncate(max_content_chars or 50000)) }}
 
 {% endif %}
 請為主題「{{ topic }}」創建一個完整的Journal Club簡報，共{{ slide_count }}張投影片。

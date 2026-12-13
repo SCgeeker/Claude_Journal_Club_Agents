@@ -20,7 +20,7 @@ from claude_lit.resource_loader import resolve_resource
 from .errors import ExtractionError, LLMGenerationError, ProviderUnavailableError
 from .models import SlideRequest, SlideResult
 from .progress import ProgressCallback, ProgressEvent
-from .slide_input import Batch, prepare_paper, resolve_max_chars
+from .slide_input import Batch, prepare_paper, resolve_max_chars, split_paragraphs
 from .sources import resolve_source
 
 logger = logging.getLogger("claude_lit_workflow.api.slides")
@@ -50,8 +50,13 @@ _MAX_TOKENS_CAP = 16000
 # 舊來源（PDF、URL、知識庫；已停止開發）的內容上限，對齊 journal_club_template 的預設 truncate(50000)。
 # Zotero 書目改用版面感知抽取與 slide_input 的上限（預設 120000，超過則分批），不受此限。
 _SLIDES_MAX_CHARS = 50000
-_DIGEST_MAX_TOKENS = 4096
+# 每批重點的輸出上限。Gemini 2.5 的思考 token 也計入上限，4096 實測會在 Results 中途截斷。
+_DIGEST_MAX_TOKENS = 16000
 _DIGEST_MAX_POINTS = 40
+# 輸出因上限而停止時，把該批對半切開重做；最多切兩層（一批最多變成 4 段）
+_DIGEST_MAX_SPLITS = 2
+# 傳給模板的 max_content_chars=0 表示不截斷（Zotero 來源已由程式控制長度）
+_NO_TRUNCATE = 0
 
 
 def _zotero_client():
@@ -60,7 +65,49 @@ def _zotero_client():
     return ZoteroClient()
 
 
-def _digest_batches(maker, batches: List[Batch], topic: str, request: SlideRequest, emit):
+def _digest_one(maker, template, text: str, label: str, i: int, total: int,
+                topic: str, request: SlideRequest, depth: int = 0):
+    """整理一段重點；輸出因上限而停止時對半切開重做。回傳 (重點列表, provider)。"""
+    prompt = template.render(
+        title=topic, part=i, total=total, pages=label, content=text,
+        language=request.language.value, max_points=_DIGEST_MAX_POINTS,
+    )
+    try:
+        out, provider = maker.call_llm(
+            prompt, model=request.model, max_tokens=_DIGEST_MAX_TOKENS, task_type="slides"
+        )
+    except RuntimeError as e:
+        raise ProviderUnavailableError(
+            f"第 {i}/{total} 批（{label}）LLM 呼叫失敗：{e}；未產生檔案，也未寫入 Zotero",
+            hint="執行 uv run setup 檢查 LLM 供應商設定後重試",
+        ) from e
+    if getattr(maker, "last_truncated", None):
+        pieces = split_paragraphs(text, len(text) // 2 + 1)
+        if depth >= _DIGEST_MAX_SPLITS or len(pieces) < 2:
+            raise LLMGenerationError(
+                f"第 {i}/{total} 批（{label}）的重點超過模型輸出上限，切小後仍不完整；"
+                "未產生檔案，也未寫入 Zotero",
+                hint="請換輸出上限較大的模型，或以 --max-chars 調低單次上限後重試",
+            )
+        logger.info("第 %d/%d 批（%s）輸出達到上限，切成 %d 段重做", i, total, label, len(pieces))
+        outs = []
+        for k, piece in enumerate(pieces, 1):
+            sub, provider = _digest_one(
+                maker, template, piece, f"{label}，第 {k}/{len(pieces)} 部分", i, total,
+                topic, request, depth + 1,
+            )
+            outs.extend(sub)
+        return outs, provider
+    if not (out or "").strip():
+        raise LLMGenerationError(
+            f"第 {i}/{total} 批（{label}）沒有產生內容；未產生檔案，也未寫入 Zotero",
+            hint="請更換模型後重試",
+        )
+    return [out.strip()], provider
+
+
+def _digest_batches(maker, batches: List[Batch], topic: str, request: SlideRequest, emit,
+                    max_chars: int):
     """每批整理重點（依序）；任一批失敗即停止，不產生缺段的結果。回傳 (合併內容, provider)。"""
     template = Template(
         resolve_resource("templates/prompts/slides_batch_template.jinja2").read_text(encoding="utf-8")
@@ -73,26 +120,16 @@ def _digest_batches(maker, batches: List[Batch], topic: str, request: SlideReque
             stage="llm", message=f"正在整理第 {i}/{total} 批重點（{batch.page_range}）...",
             current=i, total=total,
         ))
-        prompt = template.render(
-            title=topic, part=i, total=total, pages=batch.page_range, content=batch.text,
-            language=request.language.value, max_points=_DIGEST_MAX_POINTS,
+        outs, provider = _digest_one(maker, template, batch.text, batch.page_range, i, total, topic, request)
+        digests.append(f"## 第 {i}/{total} 段（{batch.page_range}）\n\n" + "\n\n".join(outs))
+    merged = "\n\n".join(digests)
+    if len(merged) > max_chars:
+        raise LLMGenerationError(
+            f"{total} 批重點合計 {len(merged):,} 字元，超過單次上限 {max_chars:,}，無法一次合併；"
+            "未產生檔案，也未寫入 Zotero",
+            hint="請以 --max-chars 或 SLIDES_MAX_CHARS 調高上限（或換上下文較大的模型）後重試",
         )
-        try:
-            out, provider = maker.call_llm(
-                prompt, model=request.model, max_tokens=_DIGEST_MAX_TOKENS, task_type="slides"
-            )
-        except RuntimeError as e:
-            raise ProviderUnavailableError(
-                f"第 {i}/{total} 批（{batch.page_range}）LLM 呼叫失敗：{e}；未產生檔案，也未寫入 Zotero",
-                hint="執行 uv run setup 檢查 LLM 供應商設定後重試",
-            ) from e
-        if not (out or "").strip():
-            raise LLMGenerationError(
-                f"第 {i}/{total} 批（{batch.page_range}）沒有產生內容；未產生檔案，也未寫入 Zotero",
-                hint="請更換模型後重試",
-            )
-        digests.append(f"## 第 {i}/{total} 段（{batch.page_range}）\n\n{out.strip()}")
-    return "\n\n".join(digests), provider
+    return merged, provider
 
 
 def _compute_max_tokens(slide_count: int, detail: str) -> int:
@@ -155,7 +192,7 @@ def generate_slides(
         topic = request.topic or notes.title
         content = notes.text
         source_type = "zotero_note"
-        max_content_chars = max_chars
+        max_content_chars = _NO_TRUNCATE
     elif request.zotero_item:
         from .zotero import extract_pdf, resolve_zotero_source
 
@@ -177,7 +214,7 @@ def generate_slides(
         batches = paper.batches
         topic = request.topic or zsrc.title
         content = batches[0].text if len(batches) == 1 else None
-        max_content_chars = max_chars
+        max_content_chars = _NO_TRUNCATE
     else:
         if request.pdf or request.url or request.from_kb:
             emit(ProgressEvent(stage="extract", message="正在抽取內容來源..."))
@@ -201,7 +238,7 @@ def generate_slides(
     used_provider = None
     if batched:
         content, used_provider = _digest_batches(
-            maker, batches, topic, request, emit
+            maker, batches, topic, request, emit, max_chars
         )
 
     # 2. Prompt 渲染
@@ -233,6 +270,8 @@ def generate_slides(
             f"LLM 呼叫失敗{'（合併各批重點時）' if batched else ''}：{e}",
             hint="執行 uv run setup 檢查 LLM 供應商設定",
         ) from e
+    if getattr(maker, "last_truncated", None):
+        warnings.append("簡報輸出達到模型的輸出上限，最後幾張投影片可能不完整；可減少 --slides 或降低 --detail 後重試")
 
     # 4. 解析
     slides = maker.parse_slides(llm_output)

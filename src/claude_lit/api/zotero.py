@@ -265,6 +265,22 @@ def _save_note_state(state: Dict[str, Any]) -> None:
         logger.warning("無法寫入筆記狀態檔 %s：%s", path, e)
 
 
+def note_text_hash(note_html: str) -> str:
+    """筆記正規化後純文字的雜湊：忽略 HTML 結構與空白差異（如 Zotero 編輯器重存加上的外層 div）。"""
+    import hashlib
+
+    text, _ = note_html_to_text(note_html or "")
+    return hashlib.sha256(" ".join(text.split()).encode("utf-8")).hexdigest()
+
+
+def _unchanged_since_write(note: Dict[str, Any], rec: Dict[str, Any]) -> bool:
+    """本工具寫入後沒被人改過：版本號相同，或版本號不同但文字雜湊相同（只是編輯器重存）。"""
+    if note.get("version") == rec.get("version"):
+        return True
+    h = rec.get("text_hash")
+    return bool(h) and note_text_hash(note.get("note") or "") == h
+
+
 def upsert_generated_note(
     client: ZoteroClient, item_key: str, note_html: str, tag: str
 ) -> Tuple[str, bool]:
@@ -281,8 +297,9 @@ def upsert_generated_note(
         tags = {t.get("tag") for t in note.get("tags") or []}
         if not rec or tag not in tags or rec.get("tag") != tag:
             continue
-        if note.get("version") != rec.get("version"):
+        if not _unchanged_since_write(note, rec):
             continue  # 人改過
+        # 以目前版本號送出（Zotero 編輯器重存只改版本、不改文字時也能覆寫）
         if _zotero_call(client.update_note, note["key"], note_html, note["version"]):
             key, updated = note["key"], True
             break
@@ -294,7 +311,7 @@ def upsert_generated_note(
     except ZoteroError:
         version = None
     if version is not None:
-        state[key] = {"parent": item_key, "tag": tag, "version": version}
+        state[key] = {"parent": item_key, "tag": tag, "version": version, "text_hash": note_text_hash(note_html)}
         _save_note_state(state)
     return key, updated
 
@@ -400,14 +417,14 @@ class NotesInput:
 
 
 def _is_unedited_generated(note: Dict[str, Any]) -> bool:
-    """本工具產生、且版本號仍與寫入時相同（沒被人改過）；沒有寫入紀錄時保守視為未編修。"""
+    """本工具產生、且寫入後沒被人改過（版本號或文字雜湊相同）；沒有寫入紀錄時保守視為未編修。"""
     tags = {t.get("tag") for t in note.get("tags") or []}
     tag = next((t for t in GENERATED_NOTE_TAGS if t in tags), None)
     if not tag:
         return False
     rec = _load_note_state().get(note.get("key", ""))
-    if rec and rec.get("version") is not None and note.get("version") != rec.get("version"):
-        return False
+    if rec and rec.get("version") is not None:
+        return _unchanged_since_write(note, rec)
     return True
 
 
@@ -690,6 +707,31 @@ def _page_list(pages: List[int]) -> str:
     return "、".join(str(p) for p in pages[:10]) + ("…" if len(pages) > 10 else "")
 
 
+# 字型無法解碼時 pdfplumber 輸出 (cid:N)；佔比過高的 PDF 比照掃描檔停止
+_CID = re.compile(r"\(cid:\d+\)")
+_CID_ERROR_SHARE = 0.2
+_CID_WARN_SHARE = 0.02
+
+def undecodable_share(text: str) -> float:
+    """(cid:N) 佔全文字元的比例。"""
+    if not text:
+        return 0.0
+    return sum(len(m.group(0)) for m in _CID.finditer(text)) / len(text)
+
+
+def _check_undecodable(text: str) -> Optional[str]:
+    """佔比過高 → ExtractionError；少量 → 回傳警告文字。"""
+    share = undecodable_share(text)
+    if share >= _CID_ERROR_SHARE:
+        raise ExtractionError(
+            f"PDF 的字型無法解碼（{share:.0%} 的文字是 (cid:N) 亂碼），無法取得可用的全文",
+            hint="請改用出版社的其他版本 PDF，或在 Zotero 重新下載原生 PDF",
+        )
+    if share >= _CID_WARN_SHARE:
+        return f"PDF 有 {share:.0%} 的文字因字型無法解碼而成為 (cid:N) 亂碼，相關段落可能缺漏"
+    return None
+
+
 def extract_pdf(pdf_path: Path, max_pages: Optional[int] = None) -> ExtractedPDF:
     """逐頁抽取 PDF 文字（版面感知），回傳全文、頁碼區段表與版面警告。
 
@@ -720,6 +762,8 @@ def extract_pdf(pdf_path: Path, max_pages: Optional[int] = None) -> ExtractedPDF
     except Exception as e:
         raise ExtractionError(f"PDF 抽取失敗：{e}", hint="請確認 PDF 未加密且非純掃描影像") from e
 
+    cid_warning = _check_undecodable("\n".join(m + "\n" + a for m, a in parts))
+
     chunks: List[str] = []
     page_map: PageMap = []
     pos = 0
@@ -737,6 +781,8 @@ def extract_pdf(pdf_path: Path, max_pages: Optional[int] = None) -> ExtractedPDF
             add(aside, i)
 
     warnings: List[str] = []
+    if cid_warning:
+        warnings.append(cid_warning)
     if draft:
         warnings.append(draft[1])
     covers = [i for i, lay in enumerate(layouts, 1) if lay.cover]

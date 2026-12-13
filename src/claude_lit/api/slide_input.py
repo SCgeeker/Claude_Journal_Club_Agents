@@ -10,6 +10,7 @@
 """
 
 import os
+import re
 from dataclasses import dataclass, field
 from typing import List, Optional, Tuple
 
@@ -98,10 +99,19 @@ def page_units(text: str, page_map) -> List[PageUnit]:
     return units
 
 
+# 參考文獻之後的附錄：獨立一行、以 Appendix／Supplementary 等開頭的短標題
+_APPENDIX_HEADING = re.compile(
+    r"^[ \t]*(?:Appendix|Appendices|APPENDIX|Supplementary\s+(?:Materials?|Information|Appendix)"
+    r"|Supporting\s+Information|Online\s+Supplement|附錄)\b[^\n]{0,80}$",
+    re.IGNORECASE | re.MULTILINE,
+)
+
+
 def strip_references(units: List[PageUnit]) -> Tuple[List[PageUnit], bool]:
     """只從正文剝除參考文獻；旁文（圖說、表格註）一律保留。
 
-    取正文前 20% 之後最後一個獨立的 References／Bibliography 標題行為起點，切到正文結尾。
+    取正文前 20% 之後最後一個獨立的 References／Bibliography 標題行為起點；
+    其後若有獨立的 Appendix 標題行，參考文獻到此為止、附錄保留，否則切到正文結尾。
     """
     body = _SEP.join(u.main for u in units)
     guard = len(body) * _REF_GUARD
@@ -112,16 +122,21 @@ def strip_references(units: List[PageUnit]) -> Tuple[List[PageUnit], bool]:
             break
     if cut is None:
         return units, False
+    app = _APPENDIX_HEADING.search(body, cut + 1)
+    resume = app.start() if app else len(body)
     out, pos = [], 0
     for u in units:
         start, end = pos, pos + len(u.main)
         pos = end + len(_SEP)
-        if end <= cut:
+        # 保留 [start, cut) 與 [resume, end) 兩段
+        keep_head = u.main[: max(0, min(cut, end) - start)]
+        keep_tail = u.main[max(0, resume - start):] if resume < end else ""
+        if start >= resume:
             main = u.main
-        elif start >= cut:
-            main = ""
+        elif end <= cut:
+            main = u.main
         else:
-            main = u.main[: cut - start].rstrip()
+            main = "\n".join(t for t in (keep_head.rstrip(), keep_tail) if t)
         out.append(PageUnit(u.page, main, u.aside))
     return out, True
 

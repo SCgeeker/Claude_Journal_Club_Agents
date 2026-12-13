@@ -738,6 +738,22 @@ class TestRegeneratedNotes:
         assert not updated and k2 != k1
         assert "我的補充" in store.notes[k1]["note"]
 
+    def test_editor_resave_still_overwritten(self, client, session):
+        """PR #9 驗收第 5 點：在 Zotero 開啟後編輯器重存（版本號增加、文字不變）不算編修"""
+        store = FakeNoteStore(session)
+        k1, _ = zmod.upsert_generated_note(client, "ABCD1234", "<h1>摘要</h1><p>v1</p>", zmod.SUMMARY_TAG)
+        note = store.notes[k1]
+        note["note"] = '<div data-schema-version="9"><h1>摘要</h1>\n<p>v1</p>\n</div>'
+        note["version"] += 2
+        assert zmod._is_unedited_generated(note)   # 仍視為未編修
+        k2, updated = zmod.upsert_generated_note(client, "ABCD1234", "<p>v2</p>", zmod.SUMMARY_TAG)
+        assert updated and k2 == k1 and store.notes[k1]["note"] == "<p>v2</p>"
+
+    def test_note_text_hash_ignores_markup(self):
+        a = zmod.note_text_hash("<h1>摘要</h1><p>內文 一</p>")
+        b = zmod.note_text_hash('<div data-schema-version="9"><h1>摘要</h1>\n<p>內文  一</p></div>')
+        assert a == b != zmod.note_text_hash("<h1>摘要</h1><p>內文 二</p>")
+
     def test_other_tag_or_unknown_note_untouched(self, client, session):
         store = FakeNoteStore(session)
         k1, _ = zmod.upsert_generated_note(client, "ABCD1234", "<p>guide</p>", zmod.HIGHLIGHT_GUIDE_TAG)

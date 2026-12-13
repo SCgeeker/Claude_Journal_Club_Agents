@@ -187,7 +187,7 @@ class TestZoteroSlides:
             SlideRequest(zotero_item="ABCD1234", output_path=tmp_path / "s.md"), zotero_client=object()
         )
         assert len(FakeMaker.calls) == 1 and res.batches == 1
-        assert FakeMaker.last_prompt["max_content_chars"] == 120000
+        assert FakeMaker.last_prompt["max_content_chars"] == 0   # 不截斷（長度由程式控制）
         assert FakeMaker.last_prompt["batched"] is False
 
     def test_long_paper_batched(self, paper, tmp_path):
@@ -373,3 +373,141 @@ def test_real_pdf_references_stripped_caption_kept(tmp_path):
     assert "Smith, J." not in text and "Jones, K." not in text
     assert "Figure 1. Mean reading times" in text
     assert "P2 line 19" in text
+
+
+# ── PR #9 本機驗收的回歸測試 ──────────────────────────────────────────────────
+
+
+class TruncatingMaker(FakeMaker):
+    """每批重點在內容超過 limit 字元時回報「因輸出上限停止」。"""
+    limit = 10 ** 9
+
+    def call_llm(self, prompt, **kw):
+        out = super().call_llm(prompt, **kw)
+        self.last_truncated = (not prompt.startswith("FINAL")) and len(prompt) > TruncatingMaker.limit
+        return out
+
+
+class TestDigestTruncation:
+    """驗收第 1 點：每批重點被輸出上限截斷時不可無聲遺失"""
+
+    def test_truncated_batch_is_split_and_redone(self, paper, tmp_path, monkeypatch):
+        monkeypatch.setattr(smod, "SlideMaker", TruncatingMaker)
+        paper["text"] = _long_paper()
+        TruncatingMaker.limit = 9000          # 整批（約 12,000 字元）會被截斷，對半後不會
+        res = smod.generate_slides(
+            SlideRequest(zotero_item="ABCD1234", max_chars=12000, output_path=tmp_path / "s.md"),
+            zotero_client=object(),
+        )
+        assert any("第 1/2 部分" in c for c in FakeMaker.calls)
+        assert any("第 2/2 部分" in c for c in FakeMaker.calls)
+        assert len(FakeMaker.calls) > res.batches + 1
+        # 被截斷的那次輸出不進合併內容，只用對半重做的兩段
+        merged = FakeMaker.last_prompt["pdf_content"]
+        assert "- 重點 1\n" not in merged and "- 重點 2" in merged and "- 重點 3" in merged
+
+    def test_still_truncated_after_splits_fails_without_output(self, paper, tmp_path, monkeypatch):
+        monkeypatch.setattr(smod, "SlideMaker", TruncatingMaker)
+        paper["text"] = _long_paper()
+        TruncatingMaker.limit = 0             # 永遠被截斷
+        out = tmp_path / "s.md"
+        with pytest.raises(LitWorkflowError, match="輸出上限"):
+            smod.generate_slides(
+                SlideRequest(zotero_item="ABCD1234", zotero_note=True, max_chars=12000, output_path=out),
+                zotero_client=object(),
+            )
+        assert not out.exists() and not paper["notes"]
+
+    def test_digest_max_tokens_raised(self):
+        assert smod._DIGEST_MAX_TOKENS >= 16000
+
+    @pytest.mark.parametrize("reason,expected", [
+        ("MAX_TOKENS", True), ("FinishReason.MAX_TOKENS", True), ("max_tokens", True), ("length", True),
+        ("STOP", False), ("end_turn", False), ("stop", False), (None, None),
+    ])
+    def test_stop_reason_mapping(self, reason, expected):
+        from claude_lit.generators.slide_maker import _stopped_at_limit
+        assert _stopped_at_limit(reason) is expected
+
+    def test_nvidia_reports_length(self, monkeypatch):
+        import claude_lit.generators.slide_maker as sm
+        monkeypatch.setenv("NVIDIA_API_KEY", "nvapi-x")
+        maker = sm.SlideMaker(llm_provider="nvidia")
+
+        class R:
+            def raise_for_status(self):
+                pass
+
+            def json(self):
+                return {"choices": [{"message": {"content": "半句"}, "finish_reason": "length"}]}
+        monkeypatch.setattr(sm.requests, "post", lambda *a, **k: R())
+        assert maker.call_nvidia("p", model="m") == "半句" and maker.last_truncated is True
+
+
+class TestMergeNotTruncated:
+    """驗收第 2 點：合併階段不可切掉後段批次"""
+
+    def test_template_does_not_truncate_zotero_content(self):
+        from claude_lit.generators import SlideMaker
+        content = "段落 " * 40000 + "最後一批的結尾"
+        p = SlideMaker(llm_provider="ollama").generate_prompt(
+            topic="t", pdf_content=content, max_content_chars=0, batched=True)
+        assert "最後一批的結尾" in p
+
+    def test_merged_over_limit_fails_before_final_call(self, paper, tmp_path, monkeypatch):
+        class Verbose(FakeMaker):
+            def call_llm(self, prompt, **kw):
+                out, prov = super().call_llm(prompt, **kw)
+                return (out if prompt.startswith("FINAL") else out + " 重點" * 1100), prov
+        monkeypatch.setattr(smod, "SlideMaker", Verbose)
+        paper["text"] = _long_paper()
+        out = tmp_path / "s.md"
+        with pytest.raises(LitWorkflowError, match="無法一次合併"):
+            smod.generate_slides(
+                SlideRequest(zotero_item="ABCD1234", zotero_note=True, max_chars=10000, output_path=out),
+                zotero_client=object(),
+            )
+        assert not any(c.startswith("FINAL") for c in FakeMaker.calls)
+        assert not out.exists() and not paper["notes"]
+
+
+class TestAppendixKept:
+    """驗收第 3 點：參考文獻之後的附錄保留"""
+
+    def test_appendix_after_references(self):
+        body = para("intro", 300)
+        text, pm = build([body, "Discussion ends.\nReferences\nSmith, J. (2020).",
+                          "Jones, K. (2019).\nAppendix A. Stimulus list\n[appx] item one item two",
+                          "[appx2] more appendix text"])
+        units, stripped = si.strip_references(si.page_units(text, pm))
+        out = si.render([u.main for u in units], [u.aside for u in units])
+        assert stripped and "Smith" not in out and "Jones" not in out
+        assert "Appendix A. Stimulus list" in out and "[appx]" in out and "[appx2]" in out
+        assert "Discussion ends." in out
+
+    def test_appendix_mention_in_reference_entry_not_heading(self):
+        body = para("intro", 300)
+        text, pm = build([body, "References\nSmith, J. (2020). See the appendix of the original study, pp. 1-20, for the complete list of all items used."])
+        units, _ = si.strip_references(si.page_units(text, pm))
+        assert "Smith" not in si.render([u.main for u in units], [])
+
+
+class TestUndecodableFonts:
+    """驗收第 4 點：字型無法解碼（cid）的 PDF 比照掃描檔停止"""
+
+    def test_mostly_cid_raises(self):
+        with pytest.raises(ExtractionError, match="無法解碼"):
+            zmod._check_undecodable("(cid:133)(cid:72)(cid:3) " * 500 + "A few readable words.")
+
+    def test_some_cid_warns(self):
+        text = "Readable text here. " * 500 + "(cid:133)" * 40
+        assert "cid" in (zmod._check_undecodable(text) or "")
+        assert zmod._check_undecodable("Readable text here. " * 500) is None
+
+    def test_real_pdf_with_cid_text(self, tmp_path):
+        from tests.unit.test_zotero import _make_pdf
+        lines = [(72, 720 - 14 * i, "\\(cid:133\\)\\(cid:72\\)\\(cid:3\\)\\(cid:88\\) " * 8) for i in range(40)]
+        pdf = tmp_path / "cid.pdf"
+        _make_pdf(pdf, [lines, lines])
+        with pytest.raises(ExtractionError, match="無法解碼"):
+            zmod.extract_pdf(pdf)

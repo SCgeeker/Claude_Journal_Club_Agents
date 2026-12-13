@@ -3,7 +3,7 @@
 ## ADDED Requirements
 
 ### Requirement: Zotero 來源使用版面感知抽取
-以 `zotero_item` 生成簡報檔或摘要筆記時，系統 MUST 使用與畫線候選相同的版面感知抽取。掃描檔 MUST 停止處理並回報錯誤；未定稿、封面與版面警告 MUST 列入 `SlideResult.warnings`。
+以 `zotero_item` 生成簡報檔或摘要筆記時，系統 MUST 使用與畫線候選相同的版面感知抽取。掃描檔，以及字型無法解碼（大部分文字為 `(cid:N)`）的 PDF MUST 停止處理並回報錯誤；未定稿、封面與版面警告 MUST 列入 `SlideResult.warnings`。
 
 #### Scenario: 雙欄論文
 - **WHEN** 以雙欄論文的 Zotero 書目生成摘要
@@ -13,19 +13,27 @@
 - **WHEN** 書目的 PDF 是掃描檔
 - **THEN** 不呼叫 LLM，回報這是掃描檔並建議改用原生 PDF
 
+#### Scenario: 字型無法解碼
+- **WHEN** 書目的 PDF 抽出的文字大部分是 `(cid:N)`
+- **THEN** 不呼叫 LLM，回報字型無法解碼並建議改用其他版本的 PDF
+
 #### Scenario: 未定稿
 - **WHEN** 書目的 PDF 帶有未定稿標示
 - **THEN** 照常生成，`warnings` 建議改用正式出版的 PDF
 
 ### Requirement: 剝除參考文獻但保留旁文
-送進模型的文字 MUST 剝除參考文獻，但 MUST 保留排在全文之後的圖說與表格註等旁文。
+送進模型的文字 MUST 剝除參考文獻，但 MUST 保留排在全文之後的圖說與表格註等旁文，以及參考文獻之後以獨立標題行開始的附錄。
 
 #### Scenario: 參考文獻之後的圖說
 - **WHEN** 正文以參考文獻結尾，全文之後接有圖說
 - **THEN** 參考文獻不送進模型，圖說仍送進模型
 
+#### Scenario: 參考文獻之後的附錄
+- **WHEN** 參考文獻之後有獨立的 Appendix 標題行
+- **THEN** 參考文獻不送進模型，附錄仍送進模型
+
 ### Requirement: 長論文批次處理
-以 Zotero 書目為來源，且剝除參考文獻後的文字超過單次上限（預設 120,000 字元，可由 `--max-chars` 或 `SLIDES_MAX_CHARS` 設定）時，系統 MUST 自動分批：在段落或頁的邊界切開，旁文歸入原頁所屬的批次，各批整理重點後合併成一份結果。系統 MUST NOT 截斷或遺漏正文。`warnings` MUST 註明批數。任何一批失敗時 MUST 停止並回報錯誤，MUST NOT 輸出缺段的結果。超過 6 批時 MUST 在呼叫 LLM 之前停止，並建議改用 Zotero 筆記產生。
+以 Zotero 書目為來源，且剝除參考文獻後的文字超過單次上限（預設 120,000 字元，可由 `--max-chars` 或 `SLIDES_MAX_CHARS` 設定）時，系統 MUST 自動分批：在段落或頁的邊界切開，旁文歸入原頁所屬的批次，各批整理重點後合併成一份結果。系統 MUST NOT 截斷或遺漏正文。某批的重點因模型輸出上限而停止時，系統 MUST 把該批切小重做，切小後仍不完整則 MUST 視為該批失敗。合併各批重點時 MUST NOT 截斷；合計超過單次上限時 MUST 在合併前停止並回報。`warnings` MUST 註明批數。任何一批失敗時 MUST 停止並回報錯誤，MUST NOT 輸出缺段的結果。超過 6 批時 MUST 在呼叫 LLM 之前停止，並建議改用 Zotero 筆記產生。
 
 #### Scenario: 一般長度的論文
 - **WHEN** 剝除參考文獻後為 80,000 字元，上限為預設值
@@ -38,6 +46,14 @@
 #### Scenario: 其中一批失敗
 - **WHEN** 第二批的 LLM 呼叫失敗
 - **THEN** 回報錯誤並指出是哪一批，不產生檔案，也不寫入 Zotero 筆記
+
+#### Scenario: 某批重點達到輸出上限
+- **WHEN** 第一批重點的 LLM 回應因輸出上限而停止
+- **THEN** 該批切成兩半重做，以重做的結果合併；仍達上限時回報錯誤，不產生檔案，也不寫入 Zotero 筆記
+
+#### Scenario: 各批重點合計超過上限
+- **WHEN** 各批重點合計超過單次上限
+- **THEN** 不呼叫合併的 LLM，回報錯誤並建議調高上限
 
 #### Scenario: 整本書
 - **WHEN** 文字需要超過 6 批
