@@ -66,11 +66,22 @@ profile 輸出的卡片檔名 MUST 為 `{citekey}-NNN.md`（至少三位數的�
 ## ADDED Requirements
 
 ### Requirement: act 主筆記格式
-主筆記 MUST 含書目 frontmatter、Zotero 連結與卡片清單標記區（清單每張卡列出畫線原文，有註解時加一行註解），MUST NOT 預留「概念網絡圖」「Connection Gear」空段落。frontmatter 的 `type` MUST 為 BibTeX entry type（無對應者為 `misc`），`access` MUST 為書目網址，無網址時為 DOI 連結，`authors` MUST 為 `Last, F., & Last, F.` 格式。
+主筆記 MUST 依序含書目 frontmatter、Zotero 連結、卡片清單標記區（每張卡列出畫線原文，有註解時加一行註解），以及之後內容留空的 `# 概念網絡圖` 與 `# Connection Gear` 兩個一級標題（vault 端審閱腳本以它們定位）。工具 MUST NOT 產生這兩節的內容；重跑時 MUST 只更新標記區。frontmatter 的 `type` MUST 為 BibTeX entry type（無對應者為 `misc`），`access` MUST 為書目網址，無網址時為 DOI 連結，`authors` MUST 為 `Last, F., & Last, F.` 格式。
 
 #### Scenario: 新建主筆記
 - **WHEN** 第一次為一篇論文轉成卡片
-- **THEN** 主筆記只有 `# 📚 卡片清單` 一個一級標題，清單項目含核心引文與註解
+- **THEN** 一級標題依序為 `# 📚 卡片清單`、`# 概念網絡圖`、`# Connection Gear`，後兩節沒有內容
+
+#### Scenario: 重跑保留人寫的內容
+- **WHEN** 人在「概念網絡圖」下寫了段落，之後新增畫線再重跑
+- **THEN** 該段落不變，只有卡片清單更新
+
+### Requirement: Local API 預設位址與批次查詢
+Zotero Local API 的預設位址 MUST 為 `http://127.0.0.1:23119`（`ZOTERO_LOCAL_URL` 可覆寫）。筆記轉摘要 MUST 以 `itemKey=` 批次查詢畫線的標注（每批最多 50 筆），批次查不到的才逐筆查詢。
+
+#### Scenario: 二十條畫線的筆記
+- **WHEN** 一則筆記含 20 條畫線
+- **THEN** 查詢註解只發出一次批次請求
 
 ### Requirement: 卡片編號紀錄
 標注 key 與編號的對應 MUST 記在不隨卡片資料夾搬走的編號紀錄（每篇書目一檔，以 item key 命名，位於 `CLAUDE_LIT_STATE_DIR` 或使用者資料夾的 `.claude_lit/card_numbers/`），含每張卡的編號、標題、引文與頁碼。重跑時輸出資料夾中帶 `zotero_annotation` 的卡片 MUST 先併入紀錄，紀錄已有的標注以紀錄為準。主筆記的卡片清單與 `card_count` MUST 涵蓋紀錄中的全部卡片。

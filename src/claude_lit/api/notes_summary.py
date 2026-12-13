@@ -476,11 +476,37 @@ def _zotero_client():
     return ZoteroClient()
 
 
-def _comment_lookup(client) -> CommentLookup:
-    """annotationKey → annotationComment（純文字）；查不到或不是標注時回傳 None。"""
+_DATA_ANNOTATION = re.compile(r'data-annotation="([^"]+)"')
+
+
+def annotation_keys(note_html: str) -> List[str]:
+    """筆記 HTML 中所有畫線的 annotationKey（依出現順序、不重複）。"""
+    keys = []
+    for raw in _DATA_ANNOTATION.findall(note_html or ""):
+        try:
+            key = json.loads(unquote(html.unescape(raw))).get("annotationKey")
+        except (ValueError, AttributeError):
+            continue
+        if key and key not in keys:
+            keys.append(key)
+    return keys
+
+
+def _comment_lookup(client, prefetch: Optional[List[str]] = None) -> CommentLookup:
+    """annotationKey → annotationComment（純文字）；查不到或不是標注時回傳 None。
+
+    prefetch 的標注先以 `get_items` 批次查詢（每批 50 筆），批次查不到的再逐筆查。
+    """
     from .zotero import _strip_html
 
     cache: Dict[str, Optional[str]] = {}
+    if prefetch and hasattr(client, "get_items"):
+        try:
+            for item in client.get_items(prefetch, item_type="annotation"):
+                if item.get("itemType") == "annotation" and item.get("key"):
+                    cache[item["key"]] = _strip_html(item.get("annotationComment") or "")
+        except Exception as e:  # noqa: BLE001 — 批次失敗就逐筆查
+            logger.info("批次查詢標注失敗，改逐筆查詢：%s", e)
 
     def lookup(key: str) -> Optional[str]:
         if key not in cache:
@@ -521,7 +547,7 @@ def generate_notes_summary(
     notes = read_zotero_notes(request.zotero_notes, client)
     warnings = [w for w in notes.warnings if "圖片" not in w]
 
-    lookup = _comment_lookup(client)
+    lookup = _comment_lookup(client, [k for s in notes.sources for k in annotation_keys(s.html)])
     groups: Dict[str, List[Excerpt]] = {}
     order: List[str] = []
     images = unresolved = 0

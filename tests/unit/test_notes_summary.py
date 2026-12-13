@@ -299,3 +299,31 @@ def test_cli_notes_summary_json(monkeypatch, capsys, tmp_path):
     out = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
     assert out["ok"] and out["action"] == "notes-summary" and out["item"] == "NOTEAAA1,NOTEBBB2"
     assert seen["req"].zotero_notes == ["NOTEAAA1", "NOTEBBB2"] and seen["req"].zotero_note
+
+
+def test_comments_fetched_in_one_batch(tmp_path, monkeypatch):
+    """PR #9 第四輪：標注以 itemKey 批次查詢，不逐筆查"""
+    from claude_lit.api.notes_summary import annotation_keys
+
+    assert annotation_keys(NOTE_HTML) == ["ANNSIM01", "ANNSEQ01"]
+
+    class BatchClient(MemClient):
+        def __init__(self, items):
+            super().__init__(items)
+            self.batches, self.singles = [], []
+
+        def get_items(self, keys, item_type=None):
+            self.batches.append(list(keys))
+            return [self.items[k] for k in keys if k in self.items]
+
+        def get_item(self, key):
+            self.singles.append(key)
+            return super().get_item(key)
+
+    monkeypatch.setenv("CLAUDE_LIT_STATE_DIR", str(tmp_path))
+    client = BatchClient(ITEMS)
+    req = NotesSummaryRequest(zotero_notes=["NOTEANN1"], output_path=tmp_path / "s.md")
+    r = generate_notes_summary(req, client=client, llm=FakeLLM(GOOD))
+    assert client.batches == [["ANNSIM01", "ANNSEQ01"]]
+    assert not {"ANNSIM01", "ANNSEQ01"} & set(client.singles)
+    assert r.points[0].quotes[0].comment == "這裡是同時呈現"

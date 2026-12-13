@@ -1408,3 +1408,24 @@ def test_small_font_references_fill_right_column(tmp_path):
     assert res.layouts[0].columns == 2
     assert " ".join(LEFT.split()) in " ".join(res.text.split())
     assert " ".join(RIGHT.split()) in " ".join(res.text.split())
+
+
+def test_default_local_url_is_ipv4(monkeypatch):
+    """PR #9 第四輪：localhost 在 Windows 每次查詢約慢 2 秒"""
+    from claude_lit.integrations import zotero_client as zc
+
+    monkeypatch.delenv("ZOTERO_LOCAL_URL", raising=False)
+    assert zc.DEFAULT_LOCAL_URL == "http://127.0.0.1:23119"
+    assert ZoteroClient().local_url.startswith("http://127.0.0.1:23119")
+    monkeypatch.setenv("ZOTERO_LOCAL_URL", "http://localhost:9999")
+    assert ZoteroClient().local_url.startswith("http://localhost:9999")
+
+
+def test_get_items_batches_by_50(client, session):
+    keys = [f"K{i:07d}" for i in range(120)]
+    session.routes[("GET", f"{BASE}/api/users/0/items")] = lambda kw: FakeResp(
+        200, [_wrap({"key": k, "itemType": "annotation"}) for k in kw["params"]["itemKey"].split(",")])
+    got = client.get_items(keys + keys[:3], item_type="annotation")
+    assert [g["key"] for g in got] == keys
+    calls = [c for c in session.calls if c[1].endswith("/users/0/items")]
+    assert len(calls) == 3 and all(c[2]["params"]["itemType"] == "annotation" for c in calls)
