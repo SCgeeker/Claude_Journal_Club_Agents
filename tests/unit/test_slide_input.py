@@ -500,7 +500,7 @@ class TestUndecodableFonts:
             zmod._check_undecodable("(cid:133)(cid:72)(cid:3) " * 500 + "A few readable words.")
 
     def test_some_cid_warns(self):
-        text = "Readable text here. " * 500 + "(cid:133)" * 40
+        text = "Readable text here. " * 500 + "(cid:133)" * 300   # 約 3.4% 的字形
         assert "cid" in (zmod._check_undecodable(text) or "")
         assert zmod._check_undecodable("Readable text here. " * 500) is None
 
@@ -511,3 +511,24 @@ class TestUndecodableFonts:
         _make_pdf(pdf, [lines, lines])
         with pytest.raises(ExtractionError, match="無法解碼"):
             zmod.extract_pdf(pdf)
+
+
+class TestUndecodableShareCountsGlyphs:
+    """第二輪複測：一個 (cid:N) 算一個字形，可讀正文加上少量集中的代碼只警告、不停止"""
+
+    def test_one_code_is_one_glyph(self):
+        assert zmod.undecodable_share("ab (cid:1)(cid:2)") == pytest.approx(2 / 4)
+        assert zmod.undecodable_share("plain text") == 0.0
+
+    def test_readable_paper_with_some_cid_only_warns(self):
+        # 約 Boudelaa-2019 的情形：英文正文可讀，附錄的阿拉伯文例字無法解碼（舊算法約 35%）
+        body = "The morphological priming effect was robust across conditions. " * 300
+        appendix = ("(cid:201)(cid:202)(cid:203) " * 400)
+        text = body + appendix
+        assert zmod.undecodable_share(text) < zmod._CID_ERROR_SHARE
+        assert "cid" in (zmod._check_undecodable(text) or "")
+
+    def test_mostly_garbled_still_stops(self):
+        text = "(cid:133)(cid:72)(cid:3)(cid:88) " * 2000 + "Readable title only. " * 20
+        with pytest.raises(ExtractionError):
+            zmod._check_undecodable(text)

@@ -713,10 +713,18 @@ _CID_ERROR_SHARE = 0.2
 _CID_WARN_SHARE = 0.02
 
 def undecodable_share(text: str) -> float:
-    """(cid:N) 佔全文字元的比例。"""
+    """無法解碼的字形佔全部字形的比例。
+
+    一個 (cid:N) 算一個字形（不以其字串長度計，否則比例會被放大約 9 倍）；
+    分母 = 去掉代碼與空白後的字元數 + 代碼數。
+    """
     if not text:
         return 0.0
-    return sum(len(m.group(0)) for m in _CID.finditer(text)) / len(text)
+    codes = len(_CID.findall(text))
+    if not codes:
+        return 0.0
+    readable = len(re.sub(r"\s+", "", _CID.sub("", text)))
+    return codes / (readable + codes)
 
 
 def _check_undecodable(text: str) -> Optional[str]:
