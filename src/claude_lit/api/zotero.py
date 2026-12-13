@@ -425,6 +425,7 @@ class NoteSource:
     label: str          # 出處：作者 (年份). 題名；獨立筆記為筆記標題
     title: str          # 書目題名（獨立筆記為筆記第一行）
     html: str = ""      # 筆記原始 HTML（筆記轉摘要解析畫線引文用）
+    generated: bool = False   # 本工具產生的筆記（帶 GENERATED_NOTE_TAGS），筆記轉摘要標為「AI 摘要」
 
 
 @dataclass
@@ -521,12 +522,13 @@ def read_zotero_notes(refs: List[str], client: ZoteroClient) -> NotesInput:
                 parents[parent] = _zotero_call(client.get_item, parent)
             except ZoteroError:
                 parents[parent] = {"key": parent}
+        generated = bool({t.get("tag") for t in note.get("tags") or []} & set(GENERATED_NOTE_TAGS))
         if parent:
             item = parents[parent]
             src = NoteSource(key, parent, paper_label(item), item.get("title") or first_line or key,
-                             note.get("note") or "")
+                             note.get("note") or "", generated)
         else:
-            src = NoteSource(key, None, first_line or key, first_line or key, note.get("note") or "")
+            src = NoteSource(key, None, first_line or key, first_line or key, note.get("note") or "", generated)
         group = parent or key
         if group not in texts:
             texts[group] = []
@@ -1600,7 +1602,8 @@ def _write_profile_cards(request, profile, src, cite_key, anns, all_keys, warnin
         f = _card_fields(request, src, cite_key, ann, today)
         rec = reg["cards"].get(ann["key"])
         if rec is None:
-            number = card_numbers.assign(reg, ann["key"], label=f["label"], quote=f["text"], page=f["page"])
+            number = card_numbers.assign(reg, ann["key"], label=f["label"], quote=f["text"], page=f["page"],
+                                         comment=f["comment"])
             path = card_dir / f"{safe_key}-{number:03d}.md"
             new_cards.append(path.stem)
         else:
@@ -1612,7 +1615,7 @@ def _write_profile_cards(request, profile, src, cite_key, anns, all_keys, warnin
                 else:
                     delivered += 1      # 已交付（複製到 vault 後移走），不重建
                 continue
-            rec.update(label=f["label"], quote=f["text"], page=f["page"])
+            rec.update(label=f["label"], quote=f["text"], page=f["page"], comment=f["comment"])
         existed = path.exists()
         fm = {"title": f["fm"]["title"], "description": f["text"] or None}
         fm.update({k: v for k, v in f["fm"].items() if k != "title"})
@@ -1643,6 +1646,7 @@ def _write_profile_cards(request, profile, src, cite_key, anns, all_keys, warnin
             "label": fm.get("title") or rec.get("label") or name,
             "quote": fm.get("description") or rec.get("quote") or "",
             "page": fm.get("page") or rec.get("page"),
+            "comment": rec.get("comment") or "",
         })
     _write_main_note(profile, index_path, src, cite_key, entries, today)
 

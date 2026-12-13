@@ -120,26 +120,47 @@ class TestActLayout:
         body = main.read_text(encoding="utf-8")
         assert f"[核心主張：知覺符號可實作完整概念系統](cards/{CARD1})" in body
         assert f'- **核心**: "{ANN_TEXT}"' in body
+        assert "- **註解**: 核心主張：知覺符號可實作完整概念系統" in body
+        # 第三輪 B：不再預留「概念網絡圖」「Connection Gear」空段落
         heads = [l for l in body.splitlines() if l.startswith("# ")]
-        assert heads == ["# 📚 卡片清單", "# 概念網絡圖", "# Connection Gear"]
+        assert heads == ["# 📚 卡片清單"]
+        assert "zotero://select/library/items/ABCD1234" in body
 
     def test_card_description_verbatim_and_sections(self, client, tmp_path):
         _act(client, tmp_path)
         card = tmp_path / KEY / "cards" / CARD1
         fm = _fm(card)
         assert fm["description"] == ANN_TEXT and "summary" not in fm
+        assert fm["zotero_annotation"] == "ANN00001" and fm["zotero_item"] == "ABCD1234"
+        assert fm["citekey"] == KEY and str(fm["page"]) == "577"
         text = card.read_text(encoding="utf-8")
-        heads = [l for l in text.splitlines() if l.startswith("## ")]
-        assert heads == ["## 說明", "## 連結網絡", "## 來源脈絡", "## 個人筆記", "## 待解問題"]
-        assert f"[[{KEY}]]" in text and "核心主張：知覺符號可實作完整概念系統" in text
-        assert "🤖" not in text  # 不產生 LLM 內容
+        body = text.split("---", 2)[2].strip()
+        # 第三輪 B：只有讀者的內容——畫線原文、註解（原樣，無標題）、出處連結
+        assert body.splitlines()[0] == f"> {ANN_TEXT}"
+        assert "\n\n核心主張：知覺符號可實作完整概念系統\n\n" in body
+        assert body.splitlines()[-1].startswith(f"— [[{KEY}]]，[p. 577](zotero://open-pdf/")
+        assert not [l for l in text.splitlines() if l.startswith("#")]
+        assert "Human" not in text and "🤖" not in text
+
+    def test_note_only_annotation_and_no_comment(self, client, tmp_path, extra_anns):
+        note = _new_ann("ANN00005", text="", ann_type="note", sort="00050|000100|00050")
+        note["annotationComment"] = "第一行\n第二行"
+        extra_anns(note)
+        _act(client, tmp_path)
+        cards = {_fm(p)["zotero_annotation"]: p.read_text(encoding="utf-8")
+                 for p in (tmp_path / KEY / "cards").glob("*.md")}
+        body = cards["ANN00005"].split("---", 2)[2].strip()
+        assert body.startswith("第一行\n第二行") and ">" not in body.splitlines()[0]
+        plain = cards["ANN00002"].split("---", 2)[2].strip().splitlines()
+        assert plain[0] == "> Perceptual symbols are modal." and plain[-1].startswith("— ")
+        assert len([l for l in plain if l.strip()]) == 2       # 沒有註解就不輸出
 
     def test_rerun_appends_without_renumbering(self, client, tmp_path, extra_anns):
         res = _act(client, tmp_path)
         main = Path(res.index_file)
         text = main.read_text(encoding="utf-8")
         text = text.replace("conn: []", 'conn:\n- "[[🔗Embodied concepts]]"')
-        text = text.replace("# 概念網絡圖", "# 概念網絡圖\n\n我寫的段落")
+        text = text + "\n# 我的段落\n\n我寫的段落\n"
         main.write_text(text, encoding="utf-8")
         card2 = tmp_path / KEY / "cards" / CARD2
         card2.write_text(card2.read_text(encoding="utf-8") + "\n人加的一行\n", encoding="utf-8")

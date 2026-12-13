@@ -52,7 +52,25 @@ profile 輸出的卡片檔名 MUST 為 `{citekey}-NNN.md`（至少三位數的�
 - **WHEN** 003 的畫線在 Zotero 刪除後又新增一條畫線
 - **THEN** 新卡為 `-004`，003 列為孤兒
 
+### Requirement: act 卡片格式
+`act` 格式的卡片（`act`、`ideaverse`、`staging` 共用模板）MUST 只含讀者的內容：frontmatter（含 `description`，其值逐字等於 `annotationText`；以及 `zotero_annotation`、`zotero_item`、`citekey`、`page`），之後依序為畫線原文引用、讀者註解（原樣、保留換行、不加標題；沒有註解就不輸出）、一行出處（主筆記連結與回跳 Zotero 的頁碼連結）。卡片 MUST NOT 含任何標題、預留空段落或 LLM 生成內容；只有註解的標注以註解為內文。被略過的圖片標注 MUST 在 `warnings` 回報數量。
+
+#### Scenario: description 等於引文
+- **WHEN** 標注文字為 `The leading AI companies...`，註解為兩行文字
+- **THEN** 卡片 frontmatter 的 `description` 為同一字串；內文為該引文、兩行註解與出處行，沒有任何 `#` 標題
+
+#### Scenario: 既有卡片不受新模板影響
+- **WHEN** 以舊模板產生的卡片已存在，未加 `force` 重跑
+- **THEN** 該卡片不變；主筆記只替換卡片清單標記區
+
 ## ADDED Requirements
+
+### Requirement: act 主筆記格式
+主筆記 MUST 含書目 frontmatter、Zotero 連結與卡片清單標記區（清單每張卡列出畫線原文，有註解時加一行註解），MUST NOT 預留「概念網絡圖」「Connection Gear」空段落。frontmatter 的 `type` MUST 為 BibTeX entry type（無對應者為 `misc`），`access` MUST 為書目網址，無網址時為 DOI 連結，`authors` MUST 為 `Last, F., & Last, F.` 格式。
+
+#### Scenario: 新建主筆記
+- **WHEN** 第一次為一篇論文轉成卡片
+- **THEN** 主筆記只有 `# 📚 卡片清單` 一個一級標題，清單項目含核心引文與註解
 
 ### Requirement: 卡片編號紀錄
 標注 key 與編號的對應 MUST 記在不隨卡片資料夾搬走的編號紀錄（每篇書目一檔，以 item key 命名，位於 `CLAUDE_LIT_STATE_DIR` 或使用者資料夾的 `.claude_lit/card_numbers/`），含每張卡的編號、標題、引文與頁碼。重跑時輸出資料夾中帶 `zotero_annotation` 的卡片 MUST 先併入紀錄，紀錄已有的標注以紀錄為準。主筆記的卡片清單與 `card_count` MUST 涵蓋紀錄中的全部卡片。
@@ -87,11 +105,22 @@ profile 輸出的卡片檔名 MUST 為 `{citekey}-NNN.md`（至少三位數的�
 - **THEN** 資料夾內檔案不變；新卡為 `-008`，主筆記清單列出 005、007、008
 
 ### Requirement: 筆記轉摘要的來源與格式
-`zotero-lit notes-summary NOTE... [--note]`（MCP `zotero_notes_summary`）MUST 只根據選取的 Zotero 筆記寫摘要，不讀 PDF。摘錄為畫線引文（頁碼取自 `pageLabel` 或引用）與讀者自己寫的段落（有引用才標頁碼）；標題不算摘錄。重點數 MUST 隨摘錄多寡，不受簡報設定影響；每個重點 MUST 分開呈現轉述、引文（附頁碼，跨篇附出處）與「我的註解」（由程式原樣附上，不經模型）。
+`zotero-lit notes-summary NOTE... [--note]`（MCP `zotero_notes_summary`）MUST 只根據選取的 Zotero 筆記寫摘要，不讀 PDF。摘錄為畫線引文（頁碼取自 `pageLabel` 或引用）與不能對應到畫線的段落（讀者筆記；來源帶本工具生成標籤時標為「AI 摘要」）；標題不算摘錄。重點 MUST 依主題歸納（相關摘錄放在同一重點，數量隨摘錄多寡），每段引文 MUST 附頁碼與各自的「我的註解」（由程式原樣附上，不經模型）。
 
 #### Scenario: 只有兩條畫線
 - **WHEN** 筆記只有兩條畫線
 - **THEN** 摘要只有根據這兩條的重點，研究方法等未畫線的部分只以短詞列在「尚未畫線」，沒有比較區塊
+
+### Requirement: 讀者註解不遺失
+畫線的註解 MUST 正確對應：與畫線同段，或（Zotero 10）緊接的段落。MUST 以 `data-annotation` 的 annotationKey 向 Zotero 取 `annotationComment` 判斷後續段落是否為註解（行數同註解，文字以筆記內為準）；查不到標注時 MUST 退回把緊接的段落視為註解並在 `warnings` 說明。模型沒有採用的摘錄（含其註解）MUST 由程式原樣列在「其他畫線與註解」。
+
+#### Scenario: 註解另成一段
+- **WHEN** 筆記為 `<p>畫線</p><p>註解</p><p>畫線</p>`，第一條畫線在 Zotero 的註解與該段相同
+- **THEN** 第一條畫線帶該註解，該段不另成摘錄
+
+#### Scenario: 模型沒採用帶註解的畫線
+- **WHEN** 模型的重點沒有引用某條帶註解的畫線
+- **THEN** 輸出最後的「其他畫線與註解」列出該畫線與註解
 
 ### Requirement: 摘要引文逐字比對
 每段引文 MUST 以 grounding checker 比對來源摘錄，容許空白、換行連字與引號差異，並以來源原文取代模型版本。沒有任何引文對得上的重點 MUST 捨棄並在 `dropped` 與 `warnings` 註明數量；全數捨棄或輸出達模型上限時 MUST 報錯，不寫檔也不寫筆記。提示詞 MUST 要求保留條件與結果的對應、引文緊鄰轉述。
@@ -105,8 +134,12 @@ profile 輸出的卡片檔名 MUST 為 `{citekey}-NNN.md`（至少三位數的�
 - **THEN** 保留該重點，引文換成摘錄中的原文
 
 ### Requirement: 摘要的比較與輸出
-多篇論文時 MUST 依論文分段並有「比較」，每項比較 MUST 註明依據的重點，依據被捨棄時 MUST 一併捨棄。MUST 寫出 Markdown 檔（預設 `output/notes_summary/`）；`--note` 時 MUST 存成第一個有書目的來源筆記所屬書目的子筆記，標題「摘要（由筆記產生）」，標籤沿用 `claude-lit/notes-slides`，MUST NOT 修改來源筆記。
+多篇論文時 MUST 依論文分段（分段內引文只標頁碼）並有「比較」，每項比較 MUST 註明依據的重點（以「作者 (年份)」標示），依據被捨棄或只涵蓋一篇論文時 MUST 捨棄；沒有合格的比較時 MUST 寫明「沒有可比較的重點」。MUST 寫出 Markdown 檔（預設 `output/notes_summary/`）；`--note` 時 MUST 存成第一個有書目的來源筆記所屬書目的子筆記，標題「摘要（由筆記產生）」，標籤沿用 `claude-lit/notes-slides`，MUST NOT 修改來源筆記。
 
 #### Scenario: 比較的依據被捨棄
 - **WHEN** 兩篇論文的摘要中，一項比較依據的重點因引文對不上而捨棄
 - **THEN** 該比較不出現，`warnings` 註明
+
+#### Scenario: 比較只依據一篇
+- **WHEN** 一項比較的依據都是同一篇論文的重點，且沒有其他合格比較
+- **THEN** 該比較被捨棄，「比較」一節寫明沒有可比較的重點

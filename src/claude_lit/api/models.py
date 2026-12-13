@@ -240,15 +240,17 @@ class SummaryQuote(BaseModel):
     text: str                       # 來源筆記的原文 span（逐字比對後）
     source: str = ""                # 出處（作者 (年份). 題名；獨立筆記為筆記標題）
     page: Optional[str] = None      # 頁碼標籤；讀者自己寫的筆記沒有頁碼時為 None
-    kind: str = "highlight"         # highlight（畫線）或 note（讀者自己寫的筆記）
+    kind: str = "highlight"         # highlight（畫線）／note（讀者自己寫的筆記）／ai（本工具產生的筆記）
     note_key: str = ""
+    comment: str = ""               # 讀者在這條畫線旁寫的註解（程式逐字附上，不經模型）
+    short: str = ""                 # 短出處：作者 (年份)
+    paper: str = ""                 # 所屬書目 key（獨立筆記為筆記 key）
 
 
 class SummaryPoint(BaseModel):
     number: int
     paraphrase: str
     quotes: List[SummaryQuote]
-    comments: List[str] = []        # 讀者在畫線旁寫的註解（程式逐字附上，不經模型）
     paper: str = ""                 # 所屬論文（第一段引文的出處）
 
 
@@ -263,6 +265,8 @@ class NotesSummaryResult(BaseModel):
     points: List[SummaryPoint]
     comparisons: List[SummaryComparison] = []
     uncovered: List[str] = []
+    unused: List[SummaryQuote] = [] # 模型沒採用的畫線與筆記（程式列在最後，註解不遺失）
+    no_comparison: bool = False     # 多篇論文但沒有涵蓋兩篇以上的比較
     dropped: int = 0                # 引文對不上來源筆記而捨棄的重點數
     excerpts: int = 0               # 來源筆記中的摘錄數（畫線＋讀者筆記段落）
     provider_used: str

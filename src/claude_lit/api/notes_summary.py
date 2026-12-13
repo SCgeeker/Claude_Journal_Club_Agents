@@ -20,7 +20,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from html.parser import HTMLParser
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 from urllib.parse import unquote
 
 from jinja2 import Template
@@ -43,6 +43,7 @@ logger = logging.getLogger("claude_lit_workflow.api.notes_summary")
 NOTE_HEADING = "摘要（由筆記產生）"
 _MAX_CHARS = 120000
 _MAX_TOKENS = 16000          # Gemini 2.5 的思考 token 也計入上限
+_MAX_POINTS = 20             # 依主題歸納的重點數上限（約為摘錄數的三分之一）
 _MIN_QUOTE_CHARS = 8         # 引文去空白後的最短長度（中文 4 字）
 _MIN_QUOTE_CJK = 4
 _UNCOVERED_MAX_CJK = 16      # 「尚未畫線」只收短詞（中文 16 字、英文 6 詞內）；超過視為模型描述內容，捨棄
@@ -58,12 +59,14 @@ class Excerpt:
     """一則摘錄：畫線原文（附讀者註解）或讀者自己寫的一段筆記。"""
 
     quote: str
-    kind: str                 # highlight / note
+    kind: str                 # highlight（畫線）／note（讀者自己寫的段落）／ai（本工具產生的筆記段落）
     page: Optional[str]
     comment: str
-    source: str               # 出處標籤
+    source: str               # 出處標籤：作者 (年份). 題名
     note_key: str
     paper: str                # 分組用：書目 key（獨立筆記為筆記 key）
+    short: str = ""           # 短出處：作者 (年份)
+    ann_key: Optional[str] = None
 
 
 _BLOCKS = {"p", "li", "blockquote", "h1", "h2", "h3", "h4", "h5", "h6", "pre", "div", "td", "th"}
@@ -111,14 +114,15 @@ class _ExcerptParser(HTMLParser):
         if self.cur is None:
             self._new("p")
         if any(c in _MARKS for c in cls):
-            page = None
+            page = key = None
             raw = a.get("data-annotation")
             if raw:
                 try:
-                    page = json.loads(unquote(raw)).get("pageLabel")
+                    data = json.loads(unquote(raw))
+                    page, key = data.get("pageLabel"), data.get("annotationKey")
                 except (ValueError, AttributeError):
-                    page = None
-            self.cur["marks"].append({"text": [], "page": page})
+                    pass
+            self.cur["marks"].append({"text": [], "page": page, "key": key})
             self.cur["mark_open"] = len(self.cur["marks"]) - 1
             self.stack.append("mark")
         elif "citation" in cls:
@@ -172,39 +176,71 @@ def _citation_page(parts: List[str]) -> Optional[str]:
     return m.group(1) if m else None
 
 
-def parse_note_excerpts(note_html: str, *, source: str, note_key: str, paper: str
-                        ) -> Tuple[List[Excerpt], int]:
-    """Zotero 筆記 → 摘錄列表；回傳 (摘錄, 圖片數)。
+CommentLookup = Callable[[str], Optional[str]]
 
-    - 「從注釋新增筆記」的段落：`<span class="highlight" data-annotation=…>“原文”</span>
-      <span class="citation">(作者, 年, p. N)</span> 讀者註解` → 畫線摘錄（頁碼取自 pageLabel 或引用）
-    - 不含畫線的段落：讀者自己寫的筆記，整段當引文；附有引用時取其頁碼，否則不標頁碼
+
+def parse_note_excerpts(note_html: str, *, source: str, note_key: str, paper: str, short: str = "",
+                        generated: bool = False, comment_of: Optional[CommentLookup] = None,
+                        ) -> Tuple[List[Excerpt], Dict[str, int]]:
+    """Zotero 筆記 → 摘錄列表；回傳 (摘錄, 統計 {images, unresolved})。
+
+    - 「從注釋新增筆記」：`<p><span class="highlight" data-annotation=…>“原文”</span>
+      <span class="citation">(作者, 年, p. N)</span></p>`，讀者註解在同一段引用之後，或（Zotero 10）
+      另成緊接的段落。註解以 `data-annotation` 的 annotationKey 向 Zotero 取 annotationComment 判斷
+      （comment_of）：有註解時，緊接的段落（行數同註解）是它的註解，文字以筆記內的為準；沒有註解時，
+      之後的段落是讀者獨立寫的筆記；查不到標注時，退回把緊接的段落都當成註解。
+    - 不能對應到畫線的段落：讀者自己寫的筆記（generated=True 時為 AI 摘要），整段當引文；有引用才標頁碼
     - 標題（h1–h6）只是筆記結構，不算摘錄
     """
     parser = _ExcerptParser()
     parser.feed(note_html or "")
     parser.close()
     out: List[Excerpt] = []
+    stats = {"images": parser.images, "unresolved": 0}
+    pending: Optional[Dict[str, Any]] = None     # 等待註解段落的畫線：{"idx", "left"}；left=None 為相鄰模式
+    plain_kind = "ai" if generated else "note"
     for b in parser.blocks:
         if re.fullmatch(r"h[1-6]", b["tag"]):
+            pending = None
             continue
-        comment = _clean("".join(b["text"]))
-        comment = re.sub(r"^[\s()（）]+$", "", comment)
+        text = _clean("".join(b["text"]))
+        text = re.sub(r"^[\s()（）]+$", "", text)
         cite_page = _citation_page(b["pages"])
         marks = [m for m in b["marks"] if _clean("".join(m["text"]))]
         if marks:
+            pending = None
             for i, m in enumerate(marks):
                 out.append(Excerpt(
                     quote=_strip_quote_marks(_clean("".join(m["text"]))),
                     kind="highlight",
                     page=m["page"] or cite_page,
-                    comment=comment if i == len(marks) - 1 else "",
-                    source=source, note_key=note_key, paper=paper,
+                    comment=text if i == len(marks) - 1 else "",
+                    source=source, note_key=note_key, paper=paper, short=short, ann_key=m.get("key"),
                 ))
-        elif comment:
-            out.append(Excerpt(quote=comment, kind="note", page=cite_page, comment="",
-                               source=source, note_key=note_key, paper=paper))
-    return [e for e in out if e.quote], parser.images
+            last = out[-1]
+            if last.comment:
+                continue                          # 註解在同一段
+            known = comment_of(last.ann_key) if (comment_of and last.ann_key) else None
+            if known is None:
+                stats["unresolved"] += 1
+                pending = {"idx": len(out) - 1, "left": None}
+            elif known.strip():
+                lines = [ln for ln in known.splitlines() if ln.strip()]
+                pending = {"idx": len(out) - 1, "left": max(len(lines), 1)}
+            continue
+        if not text:
+            continue
+        if pending is not None:
+            ex = out[pending["idx"]]
+            ex.comment = f"{ex.comment}\n{text}" if ex.comment else text
+            if pending["left"] is not None:
+                pending["left"] -= max(len([ln for ln in text.splitlines() if ln.strip()]), 1)
+                if pending["left"] <= 0:
+                    pending = None
+            continue
+        out.append(Excerpt(quote=text, kind=plain_kind, page=cite_page, comment="",
+                           source=source, note_key=note_key, paper=paper, short=short))
+    return [e for e in out if e.quote], stats
 
 
 # ── 模型輸出解析 ────────────────────────────────────────────────────────────
@@ -308,45 +344,66 @@ def _corpus(excerpts: List[Excerpt]) -> Tuple[str, List[int]]:
 
 # ── 輸出 ────────────────────────────────────────────────────────────────────
 
-def _cite(q: SummaryQuote, multi: bool) -> str:
+_KIND_LABEL = {"note": "讀者筆記", "ai": "AI 摘要"}
+
+
+def _cite(q: SummaryQuote, section_paper: Optional[str]) -> str:
+    """引文出處：已依論文分段時只標頁碼；引文屬於別篇時加「作者 (年份)」。"""
     bits = []
-    if multi and q.source:
-        bits.append(q.source)
+    if section_paper is None or q.paper != section_paper:
+        if q.short:
+            bits.append(q.short)
     if q.page:
         bits.append(f"p. {q.page}")
-    if q.kind == "note":
-        bits.append("讀者筆記")
+    if q.kind in _KIND_LABEL:
+        bits.append(_KIND_LABEL[q.kind])
     return "（" + "，".join(bits) + "）" if bits else ""
 
 
-def _grouped(points: List[SummaryPoint], papers: List[str]) -> List[Tuple[str, List[SummaryPoint]]]:
+def _grouped(points: List[SummaryPoint], papers: List[Tuple[str, str]]) -> List[Tuple[str, str, List[SummaryPoint]]]:
+    """依論文分組：回傳 [(書目 key, 標題, 重點)]，順序同來源。"""
     groups: Dict[str, List[SummaryPoint]] = {}
     for p in points:
         groups.setdefault(p.paper, []).append(p)
-    ordered = [lbl for lbl in papers if lbl in groups] + [lbl for lbl in groups if lbl not in papers]
-    return [(lbl, groups[lbl]) for lbl in ordered]
+    label = dict(papers)
+    ordered = [k for k, _ in papers if k in groups] + [k for k in groups if k not in label]
+    return [(k, label.get(k, k), groups[k]) for k in ordered]
 
 
-def summary_markdown(result: NotesSummaryResult, papers: List[str], sources: List[Tuple[str, str]],
-                     date: str) -> str:
+def _basis_text(c: SummaryComparison, points: List[SummaryPoint]) -> str:
+    short = {p.number: p.quotes[0].short for p in points}
+    return "、".join(f"重點 {n}（{short[n]}）" if short.get(n) else f"重點 {n}" for n in c.basis)
+
+
+def summary_markdown(result: NotesSummaryResult, papers: List[Tuple[str, str]],
+                     sources: List[Tuple[str, str]], date: str) -> str:
     multi = len(papers) > 1
     lines = [f"# {NOTE_HEADING}：{result.topic}", "",
-             f"> 產生於 {date}（{result.provider_used}）。重點由模型轉述；引文已逐字比對來源筆記，"
-             "請對照引文確認轉述是否正確。", ""]
-    for label, pts in _grouped(result.points, papers):
+             f"> 產生於 {date}（{result.provider_used}）。重點由模型歸納與轉述；引文已逐字比對來源筆記，"
+             "「我的註解」由程式原樣附上。請對照引文確認轉述是否正確。", ""]
+    for key, label, pts in _grouped(result.points, papers):
+        section = key if multi else None
         if multi:
             lines += [f"## {label}", ""]
         for p in pts:
             lines += [f"**{p.number}.** {p.paraphrase}", ""]
             for q in p.quotes:
-                lines += [f"> 「{q.text}」{_cite(q, multi)}", ""]
-            for c in p.comments:
-                lines += [f"- 我的註解：{c}", ""]
-    if result.comparisons:
+                lines += [f"> 「{q.text}」{_cite(q, section or q.paper)}", ""]
+                if q.comment:
+                    lines += ["- 我的註解：" + q.comment.replace("\n", "\n  "), ""]
+    if multi:
         lines += ["## 比較", ""]
-        for c in result.comparisons:
-            basis = "、".join(f"重點 {n}" for n in c.basis)
-            lines.append(f"- {c.text}（依據：{basis}）")
+        if result.comparisons:
+            lines += [f"- {c.text}（依據：{_basis_text(c, result.points)}）" for c in result.comparisons]
+        else:
+            lines.append("沒有可比較的重點（沒有同時依據兩篇以上論文、且引文都通過比對的比較）。")
+        lines.append("")
+    if result.unused:
+        lines += ["## 其他畫線與註解", "", "模型沒有採用、由程式原樣列出：", ""]
+        for q in result.unused:
+            lines.append(f"- 「{q.text}」{_cite(q, None if multi else q.paper)}")
+            if q.comment:
+                lines.append("  - 我的註解：" + q.comment.replace("\n", "\n    "))
         lines.append("")
     if result.uncovered:
         lines += ["## 尚未畫線", "", *[f"- {u}" for u in result.uncovered], ""]
@@ -354,28 +411,41 @@ def summary_markdown(result: NotesSummaryResult, papers: List[str], sources: Lis
     return "\n".join(lines)
 
 
-def summary_html(result: NotesSummaryResult, papers: List[str], sources: List[Tuple[str, str]],
-                 date: str) -> str:
+def summary_html(result: NotesSummaryResult, papers: List[Tuple[str, str]],
+                 sources: List[Tuple[str, str]], date: str) -> str:
     multi = len(papers) > 1
     e = html.escape
+
+    def comment_html(c: str) -> str:
+        return "<p>我的註解：" + "<br>".join(e(x) for x in c.split("\n")) + "</p>"
+
     out = [f"<h1>{e(NOTE_HEADING)}：{e(result.topic)}</h1>",
-           f"<p><em>產生於 {e(date)}（{e(result.provider_used)}）。重點由模型轉述；引文已逐字比對來源筆記，"
-           "請對照引文確認轉述是否正確。</em></p>"]
-    for label, pts in _grouped(result.points, papers):
+           f"<p><em>產生於 {e(date)}（{e(result.provider_used)}）。重點由模型歸納與轉述；引文已逐字比對來源筆記，"
+           "「我的註解」由程式原樣附上。請對照引文確認轉述是否正確。</em></p>"]
+    for key, label, pts in _grouped(result.points, papers):
+        section = key if multi else None
         if multi:
             out.append(f"<h2>{e(label)}</h2>")
         for p in pts:
             out.append(f"<p><strong>{p.number}.</strong> {e(p.paraphrase)}</p>")
             for q in p.quotes:
-                out.append(f"<blockquote><p>「{e(q.text)}」{e(_cite(q, multi))}</p></blockquote>")
-            for c in p.comments:
-                out.append(f"<p>我的註解：{e(c)}</p>")
-    if result.comparisons:
+                out.append(f"<blockquote><p>「{e(q.text)}」{e(_cite(q, section or q.paper))}</p></blockquote>")
+                if q.comment:
+                    out.append(comment_html(q.comment))
+    if multi:
+        if result.comparisons:
+            items = "".join(f"<li>{e(c.text)}（依據：{e(_basis_text(c, result.points))}）</li>"
+                            for c in result.comparisons)
+            out.append(f"<h2>比較</h2>\n<ul>{items}</ul>")
+        else:
+            out.append("<h2>比較</h2>\n<p>沒有可比較的重點（沒有同時依據兩篇以上論文、且引文都通過比對的比較）。</p>")
+    if result.unused:
         items = "".join(
-            f"<li>{e(c.text)}（依據：{e('、'.join(f'重點 {n}' for n in c.basis))}）</li>"
-            for c in result.comparisons
-        )
-        out.append(f"<h2>比較</h2>\n<ul>{items}</ul>")
+            f"<li>「{e(q.text)}」{e(_cite(q, None if multi else q.paper))}"
+            + (f"<br>我的註解：{'<br>'.join(e(x) for x in q.comment.split(chr(10)))}" if q.comment else "")
+            + "</li>"
+            for q in result.unused)
+        out.append(f"<h2>其他畫線與註解</h2>\n<p>模型沒有採用、由程式原樣列出：</p>\n<ul>{items}</ul>")
     if result.uncovered:
         out.append("<h2>尚未畫線</h2>\n<ul>" + "".join(f"<li>{e(u)}</li>" for u in result.uncovered) + "</ul>")
     out.append("<h2>來源筆記</h2>\n<ul>" + "".join(
@@ -387,12 +457,44 @@ def _safe_filename(name: str, max_len: int = 80) -> str:
     return _ILLEGAL_FILENAME_CHARS.sub("_", name).strip(". ")[:max_len] or "notes_summary"
 
 
+def _short_label(label: str) -> str:
+    """「作者 (年份). 題名」→「作者 (年份)」；沒有年份時用整個標籤。"""
+    m = re.match(r"^(.*?\(\d{4}[a-z]?\))\.\s", label)
+    return m.group(1) if m else label
+
+
+def _quote_of(ex: "Excerpt", text: Optional[str] = None) -> SummaryQuote:
+    return SummaryQuote(text=text or ex.quote, source=ex.source, page=ex.page, kind=ex.kind,
+                        note_key=ex.note_key, comment=ex.comment, short=ex.short, paper=ex.paper)
+
+
 # ── 主流程 ──────────────────────────────────────────────────────────────────
 
 def _zotero_client():
     from claude_lit.integrations.zotero_client import ZoteroClient
 
     return ZoteroClient()
+
+
+def _comment_lookup(client) -> CommentLookup:
+    """annotationKey → annotationComment（純文字）；查不到或不是標注時回傳 None。"""
+    from .zotero import _strip_html
+
+    cache: Dict[str, Optional[str]] = {}
+
+    def lookup(key: str) -> Optional[str]:
+        if key not in cache:
+            try:
+                item = client.get_item(key)
+            except Exception:  # noqa: BLE001 — 查不到就退回相鄰段落判斷
+                item = None
+            if not item or item.get("itemType") != "annotation":
+                cache[key] = None
+            else:
+                cache[key] = _strip_html(item.get("annotationComment") or "")
+        return cache[key]
+
+    return lookup
 
 
 def generate_notes_summary(
@@ -419,26 +521,33 @@ def generate_notes_summary(
     notes = read_zotero_notes(request.zotero_notes, client)
     warnings = [w for w in notes.warnings if "圖片" not in w]
 
-    excerpts: List[Excerpt] = []
-    papers: List[str] = []
-    images = 0
+    lookup = _comment_lookup(client)
     groups: Dict[str, List[Excerpt]] = {}
     order: List[str] = []
+    images = unresolved = 0
     for s in notes.sources:
         group = s.parent_key or s.key
-        ex, n_img = parse_note_excerpts(s.html, source=s.label, note_key=s.key, paper=group)
-        images += n_img
+        ex, stats = parse_note_excerpts(
+            s.html, source=s.label, short=_short_label(s.label), note_key=s.key, paper=group,
+            generated=s.generated, comment_of=lookup,
+        )
+        images += stats["images"]
+        unresolved += stats["unresolved"]
         if group not in groups:
             groups[group] = []
             order.append(group)
         groups[group].extend(ex)
     label_of = {s.parent_key or s.key: s.label for s in reversed(notes.sources)}
+    excerpts: List[Excerpt] = []
+    papers: List[Tuple[str, str]] = []
     for g in order:
         excerpts.extend(groups[g])
         if groups[g]:
-            papers.append(label_of[g])
+            papers.append((g, label_of[g]))
     if images:
         warnings.append(f"來源筆記含 {images} 張圖片（如圖片畫線），無法讀取，摘要不含圖片內容")
+    if unresolved:
+        warnings.append(f"{unresolved} 條畫線查不到對應的 Zotero 標注，改以緊接的段落判斷註解")
     if not excerpts:
         raise ExtractionError(
             "選取的筆記沒有可用的摘錄（畫線引文或自己寫的段落）",
@@ -457,9 +566,10 @@ def generate_notes_summary(
         resolve_resource("templates/prompts/notes_summary_template.jinja2").read_text(encoding="utf-8")
     )
     prompt = template.render(
-        excerpts=[{"source": e.source, "page": e.page, "kind": e.kind, "quote": e.quote,
+        excerpts=[{"source": e.short or e.source, "page": e.page, "kind": e.kind, "quote": e.quote,
                    "comment": e.comment} for e in excerpts],
         paper_count=paper_count,
+        max_points=min(max(len(excerpts) // 3, 1), _MAX_POINTS),
         language=request.language.value,
         custom_requirements=request.custom_requirements,
     )
@@ -495,11 +605,12 @@ def generate_notes_summary(
     corpus, starts = _corpus(excerpts)
     points: List[SummaryPoint] = []
     renumber: Dict[int, int] = {}
+    used: set = set()
     dropped = dropped_quotes = 0
     for i, rp in enumerate(raw_points, 1):
         quotes: List[SummaryQuote] = []
-        comments: List[str] = []
         seen = set()
+        idxs = []
         for q in rp["quotes"]:
             hit = ground_quote(q, excerpts, corpus, starts)
             if hit is None:
@@ -509,18 +620,19 @@ def generate_notes_summary(
             if span in seen:
                 continue
             seen.add(span)
-            ex = excerpts[idx]
-            quotes.append(SummaryQuote(text=span, source=ex.source, page=ex.page, kind=ex.kind,
-                                       note_key=ex.note_key))
-            if ex.comment and ex.comment not in comments:
-                comments.append(ex.comment)
+            quote = _quote_of(excerpts[idx], span)
+            if idx in idxs:
+                quote.comment = ""             # 同一則摘錄的註解只附一次
+            idxs.append(idx)
+            quotes.append(quote)
         if not quotes or not rp["paraphrase"]:
             dropped += 1
             continue
+        used.update(idxs)
         number = len(points) + 1
         renumber[i] = number
         points.append(SummaryPoint(number=number, paraphrase=rp["paraphrase"], quotes=quotes,
-                                   comments=comments, paper=quotes[0].source))
+                                   paper=quotes[0].paper))
     if dropped:
         warnings.append(f"{dropped} 個重點的引文對不上來源筆記（或缺少轉述），已捨棄")
     if dropped_quotes and dropped_quotes > dropped:
@@ -531,18 +643,28 @@ def generate_notes_summary(
             f"{len(raw_points)} 個重點的引文都對不上來源筆記，已全數捨棄；未產生檔案，也未寫入 Zotero",
             hint="模型可能改寫了引文；請重試或換較強的模型",
         )
+    unused = [_quote_of(excerpts[i]) for i in range(len(excerpts)) if i not in used]
 
     comparisons: List[SummaryComparison] = []
+    no_comparison = False
     if paper_count > 1:
-        dropped_comps = 0
+        paper_of = {p.number: {q.paper for q in p.quotes} for p in points}
+        dropped_comps = single = 0
         for c in raw_comps:
             basis = [renumber.get(n) for n in c["basis"]]
             if not c["text"] or not basis or None in basis:
                 dropped_comps += 1
                 continue
+            covered = set().union(*(paper_of[n] for n in basis))
+            if len(covered) < 2:
+                single += 1
+                continue
             comparisons.append(SummaryComparison(text=c["text"], basis=basis))
         if dropped_comps:
             warnings.append(f"{dropped_comps} 項比較所依據的重點已被捨棄或未註明依據，已一併捨棄")
+        if single:
+            warnings.append(f"{single} 項比較的依據只來自一篇論文，不算跨篇比較，已捨棄")
+        no_comparison = not comparisons
     uncovered = [u for u in raw_uncovered if _short_term(u)]
 
     topic = notes.title
@@ -551,6 +673,7 @@ def generate_notes_summary(
     sources = [(s.key, s.label) for s in notes.sources]
     result = NotesSummaryResult(
         output_file="", topic=topic, points=points, comparisons=comparisons, uncovered=uncovered,
+        unused=unused, no_comparison=no_comparison,
         dropped=dropped, excerpts=len(excerpts), provider_used=provider,
         zotero_source_notes=list(notes.note_keys), warnings=warnings,
     )
