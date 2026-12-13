@@ -20,6 +20,8 @@ SYNCED_RESOURCES = [
     "templates/prompts/highlight_guide_template.jinja2",
     "templates/prompts/slides_batch_template.jinja2",
     "templates/prompts/notes_summary_template.jinja2",
+    "templates/prompts/notes_summary_verify_template.jinja2",
+    "templates/prompts/notes_summary_rewrite_template.jinja2",
     "templates/markdown/zotero_annotation_card.jinja2",
     "templates/markdown/zotero_annotation_index.jinja2",
     "templates/markdown/zotero_act_main.jinja2",

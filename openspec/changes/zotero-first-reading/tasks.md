@@ -55,6 +55,8 @@
 ## 4f. Zotero 第四輪複測（PR #9 留言）
 - [x] 4f.1 主筆記保留內容留空的「概念網絡圖」「Connection Gear」標題（vault 審閱腳本依賴），重跑只更新標記區
 - [x] 4f.2 Local API 預設位址改為 127.0.0.1；筆記轉摘要以 `itemKey=` 批次查詢標注
+- [x] 4f.3 轉述核對：`verify_items`／`verify_paraphrase`（可單獨呼叫）、`notes_summary_verify_template.jinja2`；不符重寫一次（`notes_summary_rewrite_template.jinja2`）再核對，仍不符略去轉述；比較於重點核對後核對；核對失敗標為未經核對；JSON 回報 checked／rewritten／omitted／unchecked；右鍵訊息顯示略去與未核對
+- [x] 4f.4 摘要提示詞：研究結果與名詞定義分成不同重點
 
 ## 5. 本機驗收（維護者）
 - [ ] 5.1 雙欄、單欄論文各一篇：比較新舊摘要筆記，確認涵蓋討論與結論
@@ -63,4 +65,5 @@
 - [ ] 5.4 重新匯入右鍵動作；在 Zotero 選取筆記執行「筆記轉摘要」（Bocanegra-2022 的條件與結果對應正確）；掃描檔與未定稿的彈窗訊息
 - [ ] 5.6 轉成卡片（staging）：複製新卡到 vault、清空 output 後新增畫線重跑，只產生新卡且編號接續；以 `import-numbers` 匯入 vault 既有論文（如 Guest-2025a）後再轉成卡片
 - [ ] 5.7 以同一則部分畫線筆記確認 16 條註解全數出現（重點或「其他畫線與註解」）；兩篇合併時比較涵蓋兩篇
+- [ ] 5.8 轉述核對：同一則筆記至少跑 10 次；把已存的 2 份寫反、5 份正確的轉述直接送進 `verify_paraphrase`，記錄漏抓與誤判次數（雲端無模型金鑰，固定案例只以假模型測過）
 - [ ] 5.5 archive

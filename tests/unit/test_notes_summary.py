@@ -66,13 +66,50 @@ ITEMS = {
 }
 
 
+VERIFY_MARK = "請核對下列每一項"
+REWRITE_MARK = "請只根據這些引文重寫轉述"
+
+
+def _items(prompt):
+    """核對提示詞中的 (項目編號, 轉述)。"""
+    import re as _re
+    return _re.findall(r"【項目 (\d+)】.*?轉述：(.*?)\n", prompt, _re.S)
+
+
+def verdicts(bad=()):
+    """回覆核對：轉述含 bad 中任一字串者判不符，其餘一致。"""
+    def answer(prompt):
+        out = []
+        for n, para in _items(prompt):
+            wrong = any(b in para for b in bad)
+            out.append(f"===核對 {n}===\n引文：同時 → 析取\n轉述：…\n判定：{'不符' if wrong else '一致'}\n"
+                       f"原因：{'條件與結果對調' if wrong else '無'}\n")
+        return "\n".join(out)
+    return answer
+
+
 class FakeLLM:
-    def __init__(self, output, truncated=False):
-        self.output, self.last_truncated, self.prompts = output, truncated, []
+    """摘要提示詞回 output；核對提示詞交給 verify；重寫提示詞交給 rewrite。"""
+
+    def __init__(self, output, truncated=False, verify=None, rewrite=None):
+        self.output, self.truncated, self.prompts = output, truncated, []
+        self.verify = verify or verdicts()
+        self.rewrite = rewrite or (lambda prompt: "轉述：重寫後的轉述")
+        self.last_truncated = False
 
     def call_llm(self, prompt, model=None, max_tokens=None, task_type=None):
         self.prompts.append(prompt)
-        return self.output, "fake"
+        if VERIFY_MARK in prompt:
+            out = self.verify(prompt)
+        elif REWRITE_MARK in prompt:
+            out = self.rewrite(prompt)
+        else:
+            self.last_truncated = self.truncated
+            return self.output, "fake"
+        if isinstance(out, Exception):
+            raise out
+        self.last_truncated = False
+        return out, "fake"
 
 
 def _run(tmp_path, monkeypatch, output, keys=("NOTEANN1",), note=True, **kw):
@@ -327,3 +364,135 @@ def test_comments_fetched_in_one_batch(tmp_path, monkeypatch):
     assert client.batches == [["ANNSIM01", "ANNSEQ01"]]
     assert not {"ANNSIM01", "ANNSEQ01"} & set(client.singles)
     assert r.points[0].quotes[0].comment == "這裡是同時呈現"
+
+
+# ── 轉述核對（PR #9 第四輪補充需求）────────────────────────────────────────
+
+WRONG = "同時呈現 → conjunctive（交集）；依序呈現 → disjunctive（聯集）"
+RIGHT = "同時呈現 → disjunctive（聯集）；依序呈現 → conjunctive（交集）"
+BOTH = f"===重點===\n引文：{SIM}\n引文：{SEQ}\n轉述：{WRONG}\n\n===重點===\n引文：{OWN}\n轉述：讀者認為對比關鍵\n"
+
+
+def _quotes_and_comments_intact(r, md):
+    texts = [q.text for p in r.points for q in p.quotes] + [q.text for q in r.unused]
+    assert SIM in texts and OWN in texts
+    assert "我的註解：這裡是同時呈現" in md
+
+
+class TestParaphraseCheck:
+    def test_all_passed(self, tmp_path, monkeypatch):
+        r, _, llm = _run(tmp_path, monkeypatch, GOOD)
+        assert r.checked == 2 and r.omitted == r.unchecked == r.rewritten == 0
+        assert all(p.check == "passed" for p in r.points)
+        verify = [p for p in llm.prompts if VERIFY_MARK in p][0]
+        assert OWN not in verify            # 只給轉述與該重點的引文，不給其他摘錄
+        md = (tmp_path / "out" / "summary.md").read_text(encoding="utf-8")
+        assert "轉述經模型另行核對，仍可能有錯，請對照引文" in md
+
+    def test_reversed_then_rewritten(self, tmp_path, monkeypatch):
+        r, client, llm = _run(tmp_path, monkeypatch, BOTH, verify=verdicts(bad=[WRONG]),
+                              rewrite=lambda p: f"轉述：{RIGHT}")
+        p1 = r.points[0]
+        assert p1.check == "rewritten" and p1.paraphrase == RIGHT
+        assert r.rewritten == 1 and r.checked == 2 and r.omitted == 0
+        rewrite = [p for p in llm.prompts if REWRITE_MARK in p][0]
+        assert "條件與結果對調" in rewrite and SIM in rewrite and OWN not in rewrite
+        md = (tmp_path / "out" / "summary.md").read_text(encoding="utf-8")
+        assert WRONG not in md and RIGHT in md
+        _quotes_and_comments_intact(r, md)
+
+    def test_still_wrong_after_rewrite_omits_paraphrase(self, tmp_path, monkeypatch):
+        r, client, _ = _run(tmp_path, monkeypatch, BOTH, verify=verdicts(bad=[WRONG, "仍然錯"]),
+                            rewrite=lambda p: f"轉述：{WRONG}（仍然錯）")
+        p1 = r.points[0]
+        assert p1.check == "omitted" and p1.paraphrase == "" and len(p1.quotes) == 2
+        assert r.omitted == 1 and any("已略去轉述" in w for w in r.warnings)
+        md = (tmp_path / "out" / "summary.md").read_text(encoding="utf-8")
+        assert "轉述與原文不符，已略去，請直接看原文" in md and WRONG not in md
+        assert "重點 1 的轉述與原文不符，已略去" in md.splitlines()[2]
+        _quotes_and_comments_intact(r, md)
+        assert "我的註解：這裡是同時呈現" in client.items[r.zotero_note_key]["note"]
+
+    def test_rewrite_call_fails_omits(self, tmp_path, monkeypatch):
+        r, _, _ = _run(tmp_path, monkeypatch, BOTH, verify=verdicts(bad=[WRONG]),
+                       rewrite=lambda p: RuntimeError("boom"))
+        assert r.points[0].check == "omitted" and r.points[1].check == "passed"
+
+    def test_verify_call_fails_marks_unchecked(self, tmp_path, monkeypatch):
+        r, _, _ = _run(tmp_path, monkeypatch, BOTH, verify=lambda p: RuntimeError("503"))
+        assert all(p.check == "unchecked" for p in r.points) and r.unchecked == 2 and r.checked == 0
+        assert r.points[0].paraphrase == WRONG      # 照常輸出，但標明未經核對
+        md = (tmp_path / "out" / "summary.md").read_text(encoding="utf-8")
+        assert "重點 1、2 未經核對，不可視為已通過" in md and "（未經核對）" in md
+        assert any("轉述核對失敗" in w for w in r.warnings)
+        _quotes_and_comments_intact(r, md)
+
+    def test_verify_unparsable_marks_unchecked(self, tmp_path, monkeypatch):
+        r, _, _ = _run(tmp_path, monkeypatch, BOTH, verify=lambda p: "看起來都對")
+        assert r.unchecked == 2
+
+    def test_verify_skips_a_point(self, tmp_path, monkeypatch):
+        def only_first(prompt):
+            return "===核對 1===\n引文：x\n轉述：x\n判定：一致\n原因：無\n"
+        r, _, _ = _run(tmp_path, monkeypatch, BOTH, verify=only_first)
+        assert [p.check for p in r.points] == ["passed", "unchecked"]
+        assert any("重點 2 未經核對" in w for w in r.warnings)
+
+    def test_comparison_dropped_when_basis_omitted(self, tmp_path, monkeypatch):
+        out = (f"===重點===\n引文：{SIM}\n轉述：{WRONG}\n"
+               "===重點===\n引文：Numbers are grounded in spatial representations of magnitude.\n轉述：數字有空間表徵\n"
+               "===比較===\n依據：重點 1、重點 2\n比較：兩篇都談表徵\n")
+        r, _, _ = _run(tmp_path, monkeypatch, out, keys=("NOTEANN1", "NOTEIWA1"),
+                       verify=verdicts(bad=[WRONG]), rewrite=lambda p: f"轉述：{WRONG}")
+        assert r.points[0].check == "omitted"
+        assert r.comparisons == [] and r.comparisons_dropped == 1 and r.no_comparison
+
+    def test_comparison_mismatch_dropped(self, tmp_path, monkeypatch):
+        out = (f"===重點===\n引文：{SIM}\n轉述：同時 → 析取\n"
+               "===重點===\n引文：Numbers are grounded in spatial representations of magnitude.\n轉述：數字有空間表徵\n"
+               "===比較===\n依據：重點 1、重點 2\n比較：兩篇結論相反\n依據：重點 1、重點 2\n比較：兩篇都談表徵\n")
+        r, _, _ = _run(tmp_path, monkeypatch, out, keys=("NOTEANN1", "NOTEIWA1"),
+                       verify=verdicts(bad=["結論相反"]))
+        assert [c.text for c in r.comparisons] == ["兩篇都談表徵"] and r.comparisons[0].check == "passed"
+        assert r.comparisons_dropped == 1
+
+    def test_cli_json_reports_counts(self, tmp_path, monkeypatch, capsys):
+        from claude_lit.api.models import NotesSummaryResult
+
+        r = NotesSummaryResult(output_file="/o", topic="T", points=[], provider_used="x",
+                               checked=3, rewritten=1, omitted=1, unchecked=2)
+        data = r.model_dump(mode="json")
+        assert {k: data[k] for k in ("checked", "rewritten", "omitted", "unchecked")} == \
+            {"checked": 3, "rewritten": 1, "omitted": 1, "unchecked": 2}
+
+
+class TestVerifyParaphrase:
+    """可單獨呼叫的核對函式（本機以真模型驗收漏抓與誤判）"""
+
+    QUOTES = [
+        "disjunctive judgments when participants represent feature combinations simultaneously",
+        "conjunctive judgments when they represent them sequentially",
+    ]
+
+    def test_fixed_reversed_case_prompt_and_verdict(self):
+        from claude_lit.api.notes_summary import verify_paraphrase
+
+        llm = FakeLLM("", verify=verdicts(bad=[WRONG]))
+        v = verify_paraphrase(WRONG, self.QUOTES, llm=llm)
+        assert not v.consistent and v.reason == "條件與結果對調"
+        prompt = llm.prompts[0]
+        assert all(q in prompt for q in self.QUOTES) and WRONG in prompt
+        assert "條件 → 結果" in prompt and "不要只回答是或否" in prompt
+        assert verify_paraphrase(RIGHT, self.QUOTES, llm=FakeLLM("", verify=verdicts(bad=[WRONG]))).consistent
+
+    def test_missing_item_raises(self):
+        from claude_lit.api.notes_summary import VerifyError, verify_paraphrase
+
+        with pytest.raises(VerifyError):
+            verify_paraphrase(RIGHT, self.QUOTES, llm=FakeLLM("", verify=lambda p: "===核對 2===\n判定：一致\n"))
+
+    def test_parse_verdicts_tolerates_markdown(self):
+        from claude_lit.api.notes_summary import parse_verdicts
+
+        v = parse_verdicts("**===核對 3===**\n- **判定**：**不符**\n- **原因**：方向相反\n")
+        assert not v[3].consistent and "方向相反" in v[3].reason

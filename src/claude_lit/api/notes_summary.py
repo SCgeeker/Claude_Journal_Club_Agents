@@ -342,6 +342,206 @@ def _corpus(excerpts: List[Excerpt]) -> Tuple[str, List[int]]:
     return "\n\n".join(parts), starts
 
 
+# ── 轉述核對 ────────────────────────────────────────────────────────────────
+
+_VERIFY_MAX_TOKENS = 16000
+_VERIFY_BLOCK = re.compile(r"^[ \t>*#]*===[ \t]*核對[ \t]*(?:項目)?[ \t]*(\d+)[^=\n]*===[ \t*]*$", re.MULTILINE)
+_VERDICT = re.compile(r"判定[ \t]*\**[ \t]*[：:]\**[ \t]*\**[ \t]*(一致|不符)")
+_REASON = re.compile(r"原因[ \t]*\**[ \t]*[：:]\**[ \t]*(.+?)\s*$", re.DOTALL)
+
+
+@dataclass
+class Verdict:
+    """一項轉述的核對結果。"""
+
+    consistent: bool
+    reason: str = ""
+    analysis: str = ""        # 模型列出的「條件 → 結果」與原因（原文）
+
+
+class VerifyError(Exception):
+    """核對呼叫失敗、輸出截斷或無法解析。"""
+
+
+def _render(name: str, **kw) -> str:
+    tpl = resolve_resource(f"templates/prompts/{name}").read_text(encoding="utf-8")
+    return Template(tpl).render(**kw)
+
+
+def parse_verdicts(text: str) -> Dict[int, Verdict]:
+    """核對輸出 → {項目編號: 判定}；無法判讀的項目不列入。"""
+    out: Dict[int, Verdict] = {}
+    matches = list(_VERIFY_BLOCK.finditer(text or ""))
+    for i, m in enumerate(matches):
+        end = matches[i + 1].start() if i + 1 < len(matches) else len(text)
+        block = text[m.end():end].strip()
+        v = _VERDICT.search(block)
+        if not v:
+            continue
+        r = _REASON.search(block[v.end():])
+        reason = (r.group(1).strip() if r else "").strip()
+        if reason in ("無", "None", "none"):
+            reason = ""
+        out[int(m.group(1))] = Verdict(v.group(1) == "一致", reason, block)
+    return out
+
+
+def verify_items(items: List[Dict[str, Any]], llm, *, model: Optional[str] = None) -> Dict[int, Verdict]:
+    """一次核對多項：items 為 [{"number", "paraphrase", "quotes": [引文]}]，只給轉述與該項的引文。
+
+    回傳 {編號: 判定}；模型漏掉的項目不在結果中。呼叫失敗或輸出截斷時拋出 VerifyError。
+    """
+    if not items:
+        return {}
+    prompt = _render("notes_summary_verify_template.jinja2", items=items)
+    try:
+        out, _ = llm.call_llm(prompt, model=model, max_tokens=_VERIFY_MAX_TOKENS, task_type="slides")
+    except Exception as e:  # noqa: BLE001 — 任何呼叫錯誤都視為核對失敗
+        raise VerifyError(f"核對呼叫失敗：{e}") from e
+    if getattr(llm, "last_truncated", None):
+        raise VerifyError("核對輸出達到模型上限，內容不完整")
+    verdicts = parse_verdicts(out or "")
+    if not verdicts:
+        logger.info("核對輸出無法解析（前 800 字元）：%s", (out or "")[:800])
+        raise VerifyError("核對輸出無法解析")
+    wanted = {it["number"] for it in items}
+    return {n: v for n, v in verdicts.items() if n in wanted}
+
+
+def verify_paraphrase(paraphrase: str, quotes: List[str], *, llm=None, provider: str = "auto",
+                      model: Optional[str] = None) -> Verdict:
+    """單獨核對一段轉述與它的引文（本機驗收用：輸入轉述與引文，回傳判定與原因）。
+
+    Raises:
+        VerifyError: 呼叫失敗、截斷或模型沒有回覆這一項
+    """
+    if llm is None:
+        from claude_lit.generators import SlideMaker
+
+        llm = SlideMaker(llm_provider=provider)
+    got = verify_items([{"number": 1, "paraphrase": paraphrase, "quotes": list(quotes)}], llm, model=model)
+    if 1 not in got:
+        raise VerifyError("模型沒有回覆這一項的判定")
+    return got[1]
+
+
+def rewrite_paraphrase(paraphrase: str, quotes: List[str], reason: str, llm, *,
+                       model: Optional[str] = None, language: str = "chinese") -> Optional[str]:
+    """不符時重寫一次；失敗回傳 None。"""
+    prompt = _render("notes_summary_rewrite_template.jinja2", paraphrase=paraphrase, quotes=quotes,
+                     reason=reason or "未說明", language=language)
+    try:
+        out, _ = llm.call_llm(prompt, model=model, max_tokens=_VERIFY_MAX_TOKENS, task_type="slides")
+    except Exception as e:  # noqa: BLE001
+        logger.info("重寫轉述失敗：%s", e)
+        return None
+    if getattr(llm, "last_truncated", None):
+        return None
+    m = re.search(r"轉述[ \t]*\**[ \t]*[：:]\**[ \t]*(.+)", out or "", re.DOTALL)
+    text = (m.group(1) if m else "").strip()
+    return text or None
+
+
+def check_points(points: List[SummaryPoint], llm, *, model: Optional[str] = None,
+                 language: str = "chinese", emit=None) -> List[str]:
+    """核對每個重點的轉述；不符者重寫一次再核對，仍不符就略去轉述。回傳警告。
+
+    引文與註解在任何情況下都保留；只有轉述會被略去。
+    """
+    emit = emit or (lambda _e: None)
+    warnings: List[str] = []
+    emit(ProgressEvent(stage="verify", message=f"正在核對 {len(points)} 個重點的轉述與引文..."))
+    items = [{"number": p.number, "paraphrase": p.paraphrase, "quotes": [q.text for q in p.quotes]}
+             for p in points]
+    try:
+        verdicts = verify_items(items, llm, model=model)
+    except VerifyError as e:
+        for p in points:
+            p.check, p.check_reason = "unchecked", str(e)
+        return [f"轉述核對失敗（{e}），{len(points)} 個重點都未經核對，請對照引文"]
+
+    retry: List[SummaryPoint] = []
+    for p in points:
+        v = verdicts.get(p.number)
+        if v is None:
+            p.check, p.check_reason = "unchecked", "核對結果漏掉這一項"
+        elif v.consistent:
+            p.check = "passed"
+        else:
+            p.check_reason = v.reason or "轉述與引文不符"
+            retry.append(p)
+
+    if retry:
+        emit(ProgressEvent(stage="verify", message=f"{len(retry)} 個重點的轉述與引文不符，正在重寫..."))
+        rewritten: Dict[int, str] = {}
+        for p in retry:
+            new = rewrite_paraphrase(p.paraphrase, [q.text for q in p.quotes], p.check_reason, llm,
+                                     model=model, language=language)
+            if new:
+                rewritten[p.number] = new
+        try:
+            again = verify_items(
+                [{"number": n, "paraphrase": t, "quotes": [q.text for q in next(p for p in retry if p.number == n).quotes]}
+                 for n, t in rewritten.items()], llm, model=model)
+        except VerifyError as e:
+            again = {}
+            logger.info("重寫後的核對失敗：%s", e)
+        for p in retry:
+            v = again.get(p.number)
+            if p.number in rewritten and v is not None and v.consistent:
+                p.paraphrase, p.check = rewritten[p.number], "rewritten"
+            else:
+                if p.number in rewritten and v is not None:
+                    p.check_reason = v.reason or p.check_reason
+                p.paraphrase, p.check = "", "omitted"
+    unchecked = [p.number for p in points if p.check == "unchecked"]
+    omitted = [p.number for p in points if p.check == "omitted"]
+    if omitted:
+        warnings.append(f"重點 {'、'.join(map(str, omitted))} 的轉述與引文不符（重寫後仍不符），已略去轉述，只列引文與註解")
+    if unchecked:
+        warnings.append(f"重點 {'、'.join(map(str, unchecked))} 未經核對（核對結果漏掉），請對照引文")
+    return warnings
+
+
+def check_comparisons(comparisons: List[SummaryComparison], points: List[SummaryPoint], llm, *,
+                      model: Optional[str] = None) -> Tuple[List[SummaryComparison], int, List[str]]:
+    """核對比較：依據為所引重點的引文。依據的重點已略去轉述或核對不符的比較捨棄。
+
+    回傳 (保留的比較, 捨棄數, 警告)。核對失敗時保留並標為未經核對。
+    """
+    by_no = {p.number: p for p in points}
+    kept, dropped, warnings = [], 0, []
+    for c in comparisons:
+        if any(by_no[n].check == "omitted" for n in c.basis):
+            dropped += 1
+        else:
+            kept.append(c)
+    if not kept:
+        return kept, dropped, warnings
+    items = [{"number": i, "paraphrase": c.text,
+              "quotes": [q.text for n in c.basis for q in by_no[n].quotes]}
+             for i, c in enumerate(kept, 1)]
+    try:
+        verdicts = verify_items(items, llm, model=model)
+    except VerifyError as e:
+        return kept, dropped, [f"比較核對失敗（{e}），{len(kept)} 項比較未經核對，請對照引文"]
+    out = []
+    missing = 0
+    for i, c in enumerate(kept, 1):
+        v = verdicts.get(i)
+        if v is None:
+            missing += 1
+            out.append(c)
+        elif v.consistent:
+            c.check = "passed"
+            out.append(c)
+        else:
+            dropped += 1
+    if missing:
+        warnings.append(f"{missing} 項比較未經核對（核對結果漏掉），請對照引文")
+    return out, dropped, warnings
+
+
 # ── 輸出 ────────────────────────────────────────────────────────────────────
 
 _KIND_LABEL = {"note": "讀者筆記", "ai": "AI 摘要"}
@@ -370,6 +570,35 @@ def _grouped(points: List[SummaryPoint], papers: List[Tuple[str, str]]) -> List[
     return [(k, label.get(k, k), groups[k]) for k in ordered]
 
 
+OMITTED_TEXT = "轉述與原文不符，已略去，請直接看原文。"
+
+
+def _point_text(p: SummaryPoint) -> str:
+    if p.check == "omitted":
+        return f"（{OMITTED_TEXT}）"
+    if p.check == "unchecked":
+        return f"（未經核對）{p.paraphrase}"
+    return p.paraphrase
+
+
+def _comp_text(c: SummaryComparison) -> str:
+    return c.text if c.check == "passed" else f"（未經核對）{c.text}"
+
+
+def _header_text(result: NotesSummaryResult, date: str) -> str:
+    text = (f"產生於 {date}（{result.provider_used}）。重點由模型歸納與轉述；引文已逐字比對來源筆記，"
+            "「我的註解」由程式原樣附上。轉述經模型另行核對，仍可能有錯，請對照引文。")
+    unchecked = [str(p.number) for p in result.points if p.check == "unchecked"]
+    omitted = [str(p.number) for p in result.points if p.check == "omitted"]
+    if unchecked:
+        text += f"重點 {'、'.join(unchecked)} 未經核對，不可視為已通過。"
+    if omitted:
+        text += f"重點 {'、'.join(omitted)} 的轉述與原文不符，已略去。"
+    if any(c.check != "passed" for c in result.comparisons):
+        text += "部分比較未經核對。"
+    return text
+
+
 def _basis_text(c: SummaryComparison, points: List[SummaryPoint]) -> str:
     short = {p.number: p.quotes[0].short for p in points}
     return "、".join(f"重點 {n}（{short[n]}）" if short.get(n) else f"重點 {n}" for n in c.basis)
@@ -378,15 +607,13 @@ def _basis_text(c: SummaryComparison, points: List[SummaryPoint]) -> str:
 def summary_markdown(result: NotesSummaryResult, papers: List[Tuple[str, str]],
                      sources: List[Tuple[str, str]], date: str) -> str:
     multi = len(papers) > 1
-    lines = [f"# {NOTE_HEADING}：{result.topic}", "",
-             f"> 產生於 {date}（{result.provider_used}）。重點由模型歸納與轉述；引文已逐字比對來源筆記，"
-             "「我的註解」由程式原樣附上。請對照引文確認轉述是否正確。", ""]
+    lines = [f"# {NOTE_HEADING}：{result.topic}", "", f"> {_header_text(result, date)}", ""]
     for key, label, pts in _grouped(result.points, papers):
         section = key if multi else None
         if multi:
             lines += [f"## {label}", ""]
         for p in pts:
-            lines += [f"**{p.number}.** {p.paraphrase}", ""]
+            lines += [f"**{p.number}.** {_point_text(p)}", ""]
             for q in p.quotes:
                 lines += [f"> 「{q.text}」{_cite(q, section or q.paper)}", ""]
                 if q.comment:
@@ -394,7 +621,7 @@ def summary_markdown(result: NotesSummaryResult, papers: List[Tuple[str, str]],
     if multi:
         lines += ["## 比較", ""]
         if result.comparisons:
-            lines += [f"- {c.text}（依據：{_basis_text(c, result.points)}）" for c in result.comparisons]
+            lines += [f"- {_comp_text(c)}（依據：{_basis_text(c, result.points)}）" for c in result.comparisons]
         else:
             lines.append("沒有可比較的重點（沒有同時依據兩篇以上論文、且引文都通過比對的比較）。")
         lines.append("")
@@ -420,21 +647,20 @@ def summary_html(result: NotesSummaryResult, papers: List[Tuple[str, str]],
         return "<p>我的註解：" + "<br>".join(e(x) for x in c.split("\n")) + "</p>"
 
     out = [f"<h1>{e(NOTE_HEADING)}：{e(result.topic)}</h1>",
-           f"<p><em>產生於 {e(date)}（{e(result.provider_used)}）。重點由模型歸納與轉述；引文已逐字比對來源筆記，"
-           "「我的註解」由程式原樣附上。請對照引文確認轉述是否正確。</em></p>"]
+           f"<p><em>{e(_header_text(result, date))}</em></p>"]
     for key, label, pts in _grouped(result.points, papers):
         section = key if multi else None
         if multi:
             out.append(f"<h2>{e(label)}</h2>")
         for p in pts:
-            out.append(f"<p><strong>{p.number}.</strong> {e(p.paraphrase)}</p>")
+            out.append(f"<p><strong>{p.number}.</strong> {e(_point_text(p))}</p>")
             for q in p.quotes:
                 out.append(f"<blockquote><p>「{e(q.text)}」{e(_cite(q, section or q.paper))}</p></blockquote>")
                 if q.comment:
                     out.append(comment_html(q.comment))
     if multi:
         if result.comparisons:
-            items = "".join(f"<li>{e(c.text)}（依據：{e(_basis_text(c, result.points))}）</li>"
+            items = "".join(f"<li>{e(_comp_text(c))}（依據：{e(_basis_text(c, result.points))}）</li>"
                             for c in result.comparisons)
             out.append(f"<h2>比較</h2>\n<ul>{items}</ul>")
         else:
@@ -671,8 +897,11 @@ def generate_notes_summary(
         )
     unused = [_quote_of(excerpts[i]) for i in range(len(excerpts)) if i not in used]
 
+    warnings += check_points(points, llm, model=request.model, language=request.language.value, emit=emit)
+
     comparisons: List[SummaryComparison] = []
     no_comparison = False
+    comparisons_dropped = 0
     if paper_count > 1:
         paper_of = {p.number: {q.paper for q in p.quotes} for p in points}
         dropped_comps = single = 0
@@ -690,6 +919,13 @@ def generate_notes_summary(
             warnings.append(f"{dropped_comps} 項比較所依據的重點已被捨棄或未註明依據，已一併捨棄")
         if single:
             warnings.append(f"{single} 項比較的依據只來自一篇論文，不算跨篇比較，已捨棄")
+        if comparisons:
+            emit(ProgressEvent(stage="verify", message=f"正在核對 {len(comparisons)} 項比較..."))
+            comparisons, n_drop, comp_warn = check_comparisons(comparisons, points, llm, model=request.model)
+            warnings += comp_warn
+            comparisons_dropped += n_drop
+            if n_drop:
+                warnings.append(f"{n_drop} 項比較與引文不符或依據的轉述已略去，已捨棄")
         no_comparison = not comparisons
     uncovered = [u for u in raw_uncovered if _short_term(u)]
 
@@ -700,6 +936,11 @@ def generate_notes_summary(
     result = NotesSummaryResult(
         output_file="", topic=topic, points=points, comparisons=comparisons, uncovered=uncovered,
         unused=unused, no_comparison=no_comparison,
+        checked=sum(p.check in ("passed", "rewritten") for p in points),
+        rewritten=sum(p.check == "rewritten" for p in points),
+        omitted=sum(p.check == "omitted" for p in points),
+        unchecked=sum(p.check == "unchecked" for p in points),
+        comparisons_dropped=comparisons_dropped,
         dropped=dropped, excerpts=len(excerpts), provider_used=provider,
         zotero_source_notes=list(notes.note_keys), warnings=warnings,
     )

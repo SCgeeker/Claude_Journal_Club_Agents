@@ -9,8 +9,8 @@ from typing import Callable, Optional
 
 from pydantic import BaseModel
 
-# 各階段代號：extract / prompt / cross_link / llm / parse / ground / write / kb / embed / zotero
-STAGES = ("extract", "prompt", "cross_link", "llm", "parse", "ground", "write", "kb", "embed", "zotero")
+# 各階段代號：extract / prompt / cross_link / llm / parse / ground / verify / write / kb / embed / zotero
+STAGES = ("extract", "prompt", "cross_link", "llm", "parse", "ground", "verify", "write", "kb", "embed", "zotero")
 
 
 class ProgressEvent(BaseModel):

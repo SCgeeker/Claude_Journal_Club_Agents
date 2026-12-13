@@ -189,6 +189,7 @@ def test_harness_notes_to_summary(tmp_path):
     out = _harness(tmp_path, "claude-lit-notes-slides", "--fake-ok")
     assert '"zotero-lit" "notes-summary" "NOTE0001" "NOTE0002" "--note" "--json"' in out
     assert "我的閱讀筆記 等 2 則筆記" in out and "摘要 3 個重點" in out and "捨棄 1 個" in out
+    assert "略去轉述1" in out.replace("\n", "").replace(" ", "") and "未核對" not in out
     assert "已存成筆記" in out and "位置：/repo/output/notes_summary/" in out
 
 

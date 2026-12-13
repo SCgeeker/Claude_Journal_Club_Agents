@@ -229,8 +229,10 @@ function summary(r) {
   if (CONFIG.action === "highlights") return `候選 ${r.candidate_count ?? "?"} 段，已存成筆記`;
   if (CONFIG.action === "notes-summary") {
     const n = (r.points || []).length;
+    const check = [r.omitted ? `略去轉述 ${r.omitted}` : "", r.unchecked ? `未核對 ${r.unchecked}` : ""]
+      .filter(Boolean).join("、");
     return `摘要 ${n} 個重點` + (r.dropped ? `（捨棄 ${r.dropped} 個）` : "")
-      + (r.zotero_note_key ? "，已存成筆記" : "");
+      + (check ? `；${check}` : "") + (r.zotero_note_key ? "，已存成筆記" : "");
   }
   return (r.batches > 1 ? `分 ${r.batches} 批整理，` : "") + "摘要已存成筆記";
 }

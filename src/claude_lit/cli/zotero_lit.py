@@ -164,6 +164,7 @@ def cmd_notes_summary(args) -> int:
     r = generate_notes_summary(_summary_request(args), progress=_print_progress)
     print(f"\n✅ 摘要 {len(r.points)} 個重點（來源摘錄 {r.excerpts} 則；"
           f"捨棄 {r.dropped} 個引文對不上來源筆記的重點）")
+    print(f"🔎 轉述核對：通過 {r.checked}（含重寫後通過 {r.rewritten}）、略去轉述 {r.omitted}、未經核對 {r.unchecked}")
     print(f"📄 {r.output_file}")
     if r.zotero_note_key:
         action = "覆寫上次未編輯的筆記" if r.zotero_note_updated else "新建筆記"

@@ -252,11 +252,16 @@ class SummaryPoint(BaseModel):
     paraphrase: str
     quotes: List[SummaryQuote]
     paper: str = ""                 # 所屬論文（第一段引文的出處）
+    # 轉述核對：passed（通過）／rewritten（不符、重寫後通過）／omitted（仍不符，轉述已略去）／
+    # unchecked（核對失敗，未經核對）
+    check: str = "unchecked"
+    check_reason: str = ""          # 不符或未核對的原因
 
 
 class SummaryComparison(BaseModel):
     text: str
     basis: List[int]                # 依據的重點編號
+    check: str = "unchecked"        # passed／unchecked（不符的比較直接捨棄）
 
 
 class NotesSummaryResult(BaseModel):
@@ -268,6 +273,11 @@ class NotesSummaryResult(BaseModel):
     unused: List[SummaryQuote] = [] # 模型沒採用的畫線與筆記（程式列在最後，註解不遺失）
     no_comparison: bool = False     # 多篇論文但沒有涵蓋兩篇以上的比較
     dropped: int = 0                # 引文對不上來源筆記而捨棄的重點數
+    checked: int = 0                # 轉述核對通過的重點數（含重寫後通過）
+    rewritten: int = 0              # 核對不符、重寫後通過的重點數
+    omitted: int = 0                # 重寫後仍不符、略去轉述的重點數
+    unchecked: int = 0              # 核對失敗、未經核對的重點數
+    comparisons_dropped: int = 0    # 核對不符或依據已略去而捨棄的比較數
     excerpts: int = 0               # 來源筆記中的摘錄數（畫線＋讀者筆記段落）
     provider_used: str
     zotero_item_key: Optional[str] = None

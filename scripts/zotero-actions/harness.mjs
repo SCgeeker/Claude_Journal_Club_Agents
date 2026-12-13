@@ -55,7 +55,7 @@ const notesAction = actionKey === "claude-lit-notes-slides";
 const selectNotes = notesAction && !flag("--select-items");
 const fakeResult = notesAction
   ? { ok: true, action: "notes-summary", item: "NOTE0001,NOTE0002", topic: "Fake paper",
-      points: [{ number: 1 }, { number: 2 }, { number: 3 }], dropped: 1,
+      points: [{ number: 1 }, { number: 2 }, { number: 3 }], dropped: 1, omitted: 1, unchecked: 0,
       output_file: "/repo/output/notes_summary/Fake paper_20261213.md",
       zotero_source_notes: ["NOTE0001", "NOTE0002"], zotero_note_key: "NOTE0009", zotero_item_key: "ABCD1234",
       warnings: ["1 個重點的引文對不上來源筆記（或缺少轉述），已捨棄"] }
