@@ -2,8 +2,14 @@
 {# 基於SciMaker逆向工程的prompt templates #}
 
 {% if pdf_content %}
+{% if source_type == "zotero_note" %}
+讀者的 Zotero 閱讀筆記（這是簡報的唯一來源：只依筆記內容撰寫，不要補充筆記沒有的資訊）：
+{% elif batched %}
+以下是論文依原文順序分段整理的重點（全文太長，已先分段整理；請把各段合併成一份完整、連貫的簡報，保留各段的順序與章節，不要補充未出現的內容）：
+{% else %}
 參考論文內容（請優先依據以下論文內容撰寫簡報）：
-{{ pdf_content | truncate(50000) }}
+{% endif %}
+{{ pdf_content | truncate(max_content_chars or 50000) }}
 
 {% endif %}
 請為主題「{{ topic }}」創建一個完整的Journal Club簡報，共{{ slide_count }}張投影片。
@@ -64,7 +70,9 @@ Please write all content in English.
    - ❌ **嚴禁** `**標籤：** 內容` 句型：每個子彈點**禁止**以粗體短語開頭後接冒號（如 `**研究背景：**`、`**主要發現：**`、`**方法：**`），直接撰寫句子內容即可
 5. 嚴格按照格式輸出
 6. 以使用者設定的輸出語言為主；技術性關鍵術語須附英文原文並加粗（如：**情境學習 in-context learning**）
-{% if source_type == "web_url" %}
+{% if source_type == "zotero_note" %}
+7. 內容來自讀者自己的閱讀筆記。依筆記的結構與重點安排投影片；筆記沒有涵蓋的部分（如方法細節、數據）不要自行補寫。
+{% elif source_type == "web_url" %}
 7. 此內容來自一般網頁（非學術論文）。投影片應圍繞：主要論點、支持論據、實際意涵、批判性反思。無需強求「研究方法」或「統計結果」架構。
 {% else %}
 7. Journal Club應包含：研究背景、研究方法、主要發現、結論與討論等部分

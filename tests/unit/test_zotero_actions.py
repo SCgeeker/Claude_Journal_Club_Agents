@@ -20,7 +20,8 @@ needs_node = pytest.mark.skipif(NODE is None, reason="需要 node")
 
 ODD_REPO = "D:\\我的 資料\\研究 tools\\claude_lit_workflow"
 ODD_UV = "C:\\Users\\王 小明\\.local\\bin\\uv.exe"
-KEYS = ["claude-lit-slides-note", "claude-lit-highlights-note", "claude-lit-cards", "claude-lit-cards-reader"]
+KEYS = ["claude-lit-slides-note", "claude-lit-highlights-note", "claude-lit-cards", "claude-lit-cards-reader",
+        "claude-lit-notes-slides"]
 
 
 def _config(script: str) -> dict:
@@ -56,6 +57,9 @@ def test_config_per_action():
     assert cfg["claude-lit-cards-reader"]["mode"] == "reader"
     assert all(c["uv"] is None for c in cfg.values())     # 未指定 --uv：執行時自動偵測
     assert cfg["claude-lit-slides-note"]["profile"] is None
+    assert cfg["claude-lit-notes-slides"]["action"] == "note-slides"
+    assert cfg["claude-lit-notes-slides"]["mode"] == "notes"
+    assert cfg["claude-lit-notes-slides"]["profile"] is None
 
 
 def test_regenerate_same_keys(tmp_path):
@@ -161,3 +165,18 @@ def test_harness_uv_in_home(tmp_path):
     exe.write_text("")
     out = _harness(tmp_path, "claude-lit-highlights-note", "--fake-ok", "--home", str(tmp_path), "--no-path")
     assert f'$ "{json.dumps(str(exe))[1:-1]}"' in out
+
+
+@needs_node
+def test_harness_notes_to_slides(tmp_path):
+    out = _harness(tmp_path, "claude-lit-notes-slides", "--fake-ok")
+    assert '"--from-note" "NOTE0001" "NOTE0002" "--json"' in out
+    assert "我的閱讀筆記 等 2 則筆記" in out and "已產生簡報檔（12 張）" in out
+    assert "位置：" in out and "尚未編修" in out
+
+
+@needs_node
+def test_harness_notes_requires_notes(tmp_path):
+    out = _harness(tmp_path, "claude-lit-notes-slides", "--fake-ok", "--select-items")
+    assert "請選取 Zotero 筆記" in out
+    assert "$ " not in out          # 沒有執行 CLI

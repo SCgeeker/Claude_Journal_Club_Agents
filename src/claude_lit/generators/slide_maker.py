@@ -219,7 +219,9 @@ class SlideMaker:
                        slide_count: int = 15,
                        pdf_content: Optional[str] = None,
                        source_type: Optional[str] = "pdf",
-                       custom_requirements: Optional[str] = None) -> str:
+                       custom_requirements: Optional[str] = None,
+                       max_content_chars: Optional[int] = None,
+                       batched: bool = False) -> str:
         """
         生成LLM提示詞
 
@@ -231,6 +233,8 @@ class SlideMaker:
             slide_count: 投影片數量
             pdf_content: PDF內容（可選）
             custom_requirements: 自訂要求（可選）
+            max_content_chars: 來源內容上限（模板 truncate 用；None = 50000，舊來源的上限）
+            batched: 內容是長論文分批整理後的重點
 
         Returns:
             生成的提示詞
@@ -250,7 +254,9 @@ class SlideMaker:
             language=language,
             pdf_content=pdf_content,
             source_type=source_type,
-            custom_requirements=custom_requirements
+            custom_requirements=custom_requirements,
+            max_content_chars=max_content_chars,
+            batched=batched,
         )
 
         return prompt

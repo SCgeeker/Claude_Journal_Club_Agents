@@ -1,5 +1,5 @@
 // claude-lit 右鍵動作（由 `uv run zotero-lit actions` 產生，請勿手改；要改設定請重新產生再匯入）
-// 四個動作共用這份腳本，差別只在下面的 CONFIG。
+// 五個動作共用這份腳本，差別只在下面的 CONFIG。
 const CONFIG = /*__CLAUDE_LIT_CONFIG__*/ {
   title: "claude-lit", action: "cards", mode: "batch", repo: "", uv: null, profile: "act", openObsidian: false,
 };
@@ -11,6 +11,7 @@ const WRAP = 56;   // 彈窗每行最多顯示寬度（中文字算 2）
 function buildArgs(keys) {
   if (CONFIG.action === "slides") return ["slides", "--zotero", keys[0], "--zotero-note", "--json"];
   if (CONFIG.action === "highlights") return ["zotero-lit", "highlights", keys[0], "--note", "--json"];
+  if (CONFIG.action === "note-slides") return ["slides", "--from-note", ...keys, "--json"];
   const args = ["zotero-lit", "cards", ...keys, "--json"];
   if (CONFIG.profile) args.push("--profile", CONFIG.profile);
   return args;
@@ -191,13 +192,15 @@ function describe(r, titles) {
     return lines;
   }
   const warns = (r.warnings || []).map(w => `   ⚠ ${w}`);
-  return [(warns.length ? "⚠ " : "✓ ") + name + "：" + summary(r), ...warns];
+  const files = CONFIG.action === "note-slides" ? (r.output_files || []).map(f => "   位置：" + f) : [];
+  return [(warns.length ? "⚠ " : "✓ ") + name + "：" + summary(r), ...files, ...warns];
 }
 
 function summary(r) {
   if (CONFIG.action === "cards") return `新增 ${r.created}、保留 ${r.skipped}${r.orphans && r.orphans.length ? "、孤兒 " + r.orphans.length : ""}`;
   if (CONFIG.action === "highlights") return `候選 ${r.candidate_count ?? "?"} 段，已存成筆記`;
-  return "摘要已存成筆記";
+  if (CONFIG.action === "note-slides") return `已產生簡報檔（${r.slide_count ?? "?"} 張）`;
+  return (r.batches > 1 ? `分 ${r.batches} 批整理，` : "") + "摘要已存成筆記";
 }
 
 // ── 主流程 ───────────────────────────────────────────────────────────────────
@@ -208,11 +211,27 @@ function topLevel(it) {
   return it;
 }
 
+// 筆記轉簡報檔：只取「我的文庫」中的筆記，依選取順序
+function noteTargets(list) {
+  const seen = new Set();
+  return list.filter(it => it && typeof it.isNote === "function" && it.isNote()
+    && it.libraryID === Zotero.Libraries.userLibraryID && !seen.has(it.key) && seen.add(it.key));
+}
+
+function noteTitle(t) {
+  try { return t.getNoteTitle(); } catch (e) { return null; }
+}
+
 async function run(targets) {
   const keys = targets.map(t => t.key);
   const titles = {};
   for (const t of targets) {
     try { titles[t.key] = t.getField("title"); } catch (e) { /* 沒有標題就用 key */ }
+  }
+  if (CONFIG.action === "note-slides" && keys.length) {
+    // 多則筆記一次處理，結果以 key 串接為識別
+    const first = noteTitle(targets[0]) || keys[0];
+    titles[keys.join(",")] = keys.length > 1 ? `${first} 等 ${keys.length} 則筆記` : first;
   }
   if (!keys.length) {
     popup(CONFIG.title, ["沒有可處理的書目", "只支援「我的文庫」中的一般書目"]);
@@ -265,6 +284,15 @@ if (CONFIG.mode === "reader") {
 } else {
   // 多選時 Actions & Tags 會先以 items 執行一次、再逐筆以 item 執行；只處理前者
   if (typeof items === "undefined" || !items || !items.length) return;
+  if (CONFIG.mode === "notes") {
+    const notes = noteTargets(items);
+    if (!notes.length) {
+      popup(CONFIG.title, ["請選取 Zotero 筆記再執行", "（選取的是書目或附件；要從書目產生摘要請用「claude-lit：摘要筆記」）"]);
+      return;
+    }
+    await run(notes);
+    return;
+  }
   const targets = uniqueTargets(items);
   if (CONFIG.mode === "each") {
     for (const t of targets) await run([t]);   // 摘要、候選一次一篇

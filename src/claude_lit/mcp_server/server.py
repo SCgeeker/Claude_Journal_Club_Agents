@@ -4,7 +4,7 @@
 基於官方 MCP Python SDK（FastMCP）。三類 primitive：
 - Tools：generate_slides / generate_zettel / check_setup / list_options / read_output
 - Resources：prompt 模板、風格目錄、自訂需求檔、脫敏設定
-- Prompts：slides-prompt / zettel-prompt（渲染完成的提示詞，供呼叫端 LLM 自行生成）
+- Prompts：slides-prompt / zettel-prompt（渲染完成的提示詞；兩者皆停止開發）
 
 生成模式為「伺服器端生成」：工具內部沿用核心 API 呼叫已設定的 LLM；
 API key 只存在伺服器行程，不經協定傳輸。
@@ -20,6 +20,7 @@ from mcp.server.fastmcp import Context, FastMCP
 
 from claude_lit.api import check_providers as api_check_providers
 from claude_lit.api import list_options as api_list_options
+from claude_lit.api import deprecation
 from claude_lit.api.errors import LitWorkflowError
 from claude_lit.api.models import (
     HighlightGuideRequest,
@@ -63,11 +64,13 @@ load_env_file()
 mcp = FastMCP(
     "claude-lit-workflow",
     instructions=(
-        "學術文獻工作流工具：從 PDF / URL / 主題生成學術投影片（Markdown/PPTX）"
-        "與 Zettelkasten 原子卡片。生成由伺服器端已設定的 LLM 完成，"
-        "長時工具（generate_slides / generate_zettel）可能需要數分鐘，"
-        "會透過 progress notification 回報進度。"
-        "若要由呼叫端 LLM 自行生成，改用 slides-prompt / zettel-prompt 取得完整提示詞。"
+        "學術文獻工作流工具，以 Zotero 為閱讀與筆記整理的起點："
+        "zotero_highlight_guide 列出值得畫線的段落；generate_slides 以 zotero_item（書目）"
+        "產生簡報檔與摘要筆記，或以 zotero_notes（使用者自己的 Zotero 筆記）產生簡報檔；"
+        "zotero_annotation_cards 把 Zotero 畫線轉成 Markdown 卡片。"
+        "生成由伺服器端已設定的 LLM 完成，長時工具可能需要數分鐘，會透過 progress notification 回報進度。"
+        "停止開發（功能照常）：generate_zettel、zettel-prompt、slides-prompt，"
+        "以及 generate_slides 的 PDF / URL / 主題來源。"
     ),
 )
 
@@ -80,6 +83,12 @@ def _wrap_error(e: LitWorkflowError) -> Exception:
     if e.hint:
         msg = f"{msg}（提示：{e.hint}）"
     return RuntimeError(msg)
+
+
+def _add_warning(result, text: str):
+    if text not in result.warnings:
+        result.warnings = [text, *result.warnings]
+    return result
 
 
 async def _run_generation(api_fn, request, ctx: Optional[Context]):
@@ -113,6 +122,8 @@ async def generate_slides(
     url: Optional[str] = None,
     zotero_item: Optional[str] = None,
     zotero_note: bool = False,
+    zotero_notes: Optional[list[str]] = None,
+    max_chars: Optional[int] = None,
     style: str = "modern_academic",
     detail: str = "standard",
     language: str = "chinese",
@@ -124,12 +135,16 @@ async def generate_slides(
     custom_requirements: Optional[str] = None,
     ctx: Context = None,
 ) -> SlideResult:
-    """從主題、PDF、URL 或 Zotero 書目生成學術投影片。
+    """從 Zotero 書目或 Zotero 筆記生成學術簡報檔（Markdown/PPTX）。
 
-    至少提供 topic、pdf、url 或 zotero_item 其中一項；pdf、url、zotero_item 互斥。
-    zotero_item 為 item key、zotero://select 連結或 citekey，PDF 直接從本機 Zotero 取得；
-    zotero_note=True 時把簡報摘要存成該書目的 Zotero 子筆記。
-    style 七選一（見 list_options）；output_format：markdown / pptx / both。
+    zotero_item：item key、zotero://select 連結或 citekey；PDF 直接從本機 Zotero 取得，
+    以版面感知抽取、剝除參考文獻；超過 max_chars（預設 SLIDES_MAX_CHARS 或 120000 字元）
+    時自動分批整理後合併（超過 6 批會停止並建議改用筆記）。zotero_note=True 時把簡報摘要
+    存成該書目的 Zotero 子筆記。
+    zotero_notes：一則或多則 Zotero 筆記 key（依序合併），只根據筆記內容產生簡報檔，
+    不讀 PDF、不寫回 Zotero。
+    停止開發（功能照常）：topic、pdf、url 來源；結果的 warnings 會註明。
+    來源互斥；style 七選一（見 list_options）；output_format：markdown / pptx / both。
     回傳輸出檔案的絕對路徑清單與 metadata；檔案內容可用 read_output 讀取。
     """
     request = SlideRequest(
@@ -138,6 +153,8 @@ async def generate_slides(
         url=url,
         zotero_item=zotero_item,
         zotero_note=zotero_note,
+        zotero_notes=zotero_notes,
+        max_chars=max_chars,
         style=style,
         detail=detail,
         language=language,
@@ -148,7 +165,10 @@ async def generate_slides(
         model=model,
         custom_requirements=custom_requirements,
     )
-    return await _run_generation(api_generate_slides, request, ctx)
+    result = await _run_generation(api_generate_slides, request, ctx)
+    if not request.from_zotero:
+        _add_warning(result, deprecation.MCP_SLIDES)
+    return result
 
 
 @mcp.tool()
@@ -168,7 +188,9 @@ async def generate_zettel(
     model: Optional[str] = None,
     ctx: Context = None,
 ) -> ZettelResult:
-    """從 PDF 或 URL 生成 Zettelkasten 原子卡片（pdf 與 url 擇一）。
+    """停止開發：功能照常但不再改善；卡片請改用 zotero_annotation_cards（由 Zotero 畫線產生）。
+
+    從 PDF 或 URL 生成 Zettelkasten 原子卡片（pdf 與 url 擇一）。
 
     detail 決定卡片數（standard=12、comprehensive=30+，見 list_options）。
     add_to_kb 預設 False（不寫入伺服器本機知識庫）。
@@ -191,7 +213,8 @@ async def generate_zettel(
         provider=provider,
         model=model,
     )
-    return await _run_generation(api_generate_zettel, request, ctx)
+    result = await _run_generation(api_generate_zettel, request, ctx)
+    return _add_warning(result, deprecation.MCP_ZETTEL)
 
 
 @mcp.tool()
@@ -351,7 +374,10 @@ def slides_prompt(
     language: str = "chinese",
     slide_count: int = 15,
 ) -> str:
-    """取得投影片生成的完整提示詞（伺服器端抽取來源並渲染模板），供呼叫端 LLM 自行生成。"""
+    """停止開發：不支援 Zotero 來源（指定 zotero_item 會報錯），簡報請改用 generate_slides 的 zotero_item 或 zotero_notes。
+
+    取得投影片生成的完整提示詞（伺服器端抽取來源並渲染模板），供呼叫端 LLM 自行生成。
+    """
     request = SlideRequest(
         topic=topic,
         pdf=pdf_path,
@@ -363,7 +389,10 @@ def slides_prompt(
         language=language,
         slide_count=int(slide_count),
     )
-    return render_slides_prompt(request)
+    try:
+        return render_slides_prompt(request)
+    except LitWorkflowError as e:
+        raise _wrap_error(e) from e
 
 
 @mcp.prompt(name="zettel-prompt")
@@ -375,7 +404,10 @@ def zettel_prompt(
     domain: str = "Research",
     cite_key: Optional[str] = None,
 ) -> str:
-    """取得 Zettel 卡片生成的完整提示詞（伺服器端抽取來源並渲染模板），供呼叫端 LLM 自行生成。"""
+    """停止開發：功能照常但不再改善；卡片請改用 zotero_annotation_cards（由 Zotero 畫線產生）。
+
+    取得 Zettel 卡片生成的完整提示詞（伺服器端抽取來源並渲染模板），供呼叫端 LLM 自行生成。
+    """
     request = ZettelRequest(
         pdf=pdf_path,
         url=url,

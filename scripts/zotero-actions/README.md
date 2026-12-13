@@ -2,7 +2,7 @@
 
 在 Zotero 裡右鍵就能執行 claude-lit，不必開終端機。用 [Actions & Tags](https://github.com/windingwind/zotero-actions-tags) 外掛（v2.6.1 以上，支援 Zotero 10）呼叫本 repo 的 CLI；邏輯都在 Python，Zotero 升版不必改這裡。
 
-四個動作由 `uv run zotero-lit actions` 產生成一個匯入檔，你只需要匯入，不必貼腳本或改路徑。腳本只有一份來源（套件內的 `src/claude_lit/resources/zotero_actions/action.js`），四個動作只差在設定。
+五個動作由 `uv run zotero-lit actions` 產生成一個匯入檔，你只需要匯入，不必貼腳本或改路徑。腳本只有一份來源（套件內的 `src/claude_lit/resources/zotero_actions/action.js`），五個動作只差在設定。
 
 | 選單標籤 | 位置 | 做什麼 |
 | --- | --- | --- |
@@ -10,6 +10,7 @@
 | claude-lit：畫線候選 | 條目右鍵 | 畫線候選存成子筆記（多選時逐篇處理） |
 | claude-lit：轉成卡片 | 條目右鍵（可多選） | 畫線與筆記 → vault 卡片（預設 `act` profile） |
 | claude-lit：轉成卡片 | PDF 閱讀器右鍵 | 同上，對目前開啟的 PDF |
+| claude-lit：筆記轉簡報檔 | 條目右鍵（選取筆記，可多選） | 以選取的 Zotero 筆記為唯一來源產生簡報檔（不讀 PDF、不寫回 Zotero）；彈窗顯示輸出檔位置。未驗證：Actions & Tags 在選取筆記時是否顯示條目選單 |
 
 ## 安裝
 
@@ -55,6 +56,7 @@
 | T7 | 摘要與候選 | 對同一篇跑兩個動作 | 書目下多出兩則筆記；執行中 Zotero 仍可操作 |
 | T8 | 錯誤訊息 | 關掉 Local API；另拿一篇沒 PDF 的書目 | 彈窗顯示錯誤與提示，不是空白或卡住 |
 | T9 | 重複觸發 | 快速點兩次摘要筆記 | 第二次立即回「正在執行中」 |
+| T11 | 筆記轉簡報檔 | 選取一則自己寫的筆記右鍵；再選一篇書目右鍵同一動作 | 前者彈窗顯示 `output/` 下的簡報檔位置；後者彈窗說明請選取筆記、不執行 |
 | T10 | vault 端可用 | 在 AI_workbench 樞紐對新論文跑 `/annotation-card-review`，並看 ProgramVerse 的 Bases「Annotations」視圖 | skill 讀到全部卡片、`card_count` 檢查正常；論文出現在視圖中 |
 
 T1、T2 的程式（Zotero → 工具 → 開發者 → 執行 JavaScript，勾選「以非同步函式執行」；路徑請用反斜線，JavaScript 字串中寫成 `\\`）：

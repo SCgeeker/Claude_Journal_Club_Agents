@@ -8,6 +8,7 @@
 //   --home DIR    假的使用者資料夾（測 uv 自動偵測）；預設為真正的使用者資料夾
 //   --no-path     假裝系統 PATH 找不到 uv
 //   --fake-error  不呼叫 CLI，用假的「主筆記已存在」錯誤測彈窗
+//   --select-items  筆記轉簡報檔：改為選取書目（測「請選取筆記」）；預設選取兩則筆記
 // ITEM 預設 ABCD1234，可用環境變數 CLAUDE_LIT_ITEM 指定。
 import fs from "fs";
 import os from "os";
@@ -48,7 +49,14 @@ const action = backup.actions[actionKey];
 if (!action) throw new Error(`找不到動作 ${actionKey}；可用：${Object.keys(backup.actions).join(", ")}`);
 const reader = action.showInMenu && action.showInMenu.reader;
 
-const fakeResult = fakeError
+const notesAction = actionKey === "claude-lit-notes-slides";
+const selectNotes = notesAction && !flag("--select-items");
+const fakeResult = notesAction
+  ? { ok: true, action: "slides", item: "NOTE0001,NOTE0002", topic: "Fake paper", slide_count: 12,
+      output_files: ["/repo/output/Fake paper_modern_academic_20261213.md"],
+      zotero_source_notes: ["NOTE0001", "NOTE0002"],
+      warnings: ["筆記 NOTE0002 是本工具產生、尚未編修的筆記；摘要的摘要會放大錯誤，建議先對照原文編修再產生簡報"] }
+  : fakeError
   ? { ok: false, action: "cards", results: [{ ok: false, item: itemKey,
       error: "主筆記已存在，但不是本工具建立的（沒有卡片清單標記）：D:\\Vaults\\範例 Vault\\Atlas\\Annotations\\Beller-2025\\Beller-2025.md",
       hint: "這篇論文由舊流程匯入；如要改用本工具，請先把該資料夾移到別處" }] }
@@ -110,7 +118,11 @@ const IOUtils = { exists: async (p) => fs.existsSync(p) };
 const regular = { key: itemKey, parentID: null, libraryID: 1, isRegularItem: () => true,
                   getField: () => "一篇標題很長很長的測試論文：用來確認彈窗第一行不會超出螢幕寬度" };
 const attachment = { key: "PDF00001", parentID: 7, libraryID: 1, isRegularItem: () => false };
-const items = reader ? undefined : [regular, attachment];
+const note = (key, title) => ({ key, parentID: 7, libraryID: 1, isRegularItem: () => false, isNote: () => true,
+                                getNoteTitle: () => title, getField: () => title });
+const items = reader ? undefined
+  : selectNotes ? [note("NOTE0001", "我的閱讀筆記"), note("NOTE0002", "簡報摘要")]
+  : [regular, attachment];
 const item = reader ? attachment : undefined;
 
 const fn = new Function("items", "item", "require", "ChromeUtils", "PathUtils", "IOUtils",

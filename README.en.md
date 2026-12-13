@@ -4,31 +4,33 @@
 
 ![License](https://img.shields.io/badge/license-MIT-blue) ![Python](https://img.shields.io/badge/python-3.10%2B-blue)
 
-A literature workflow toolkit for note-taking apps — turn a PDF, URL, or topic into academic slides and Zettelkasten atomic cards, output as plain Markdown ready to import into Obsidian and similar tools. Drive it via CLI, an MCP server, or Obsidian QuickAdd.
+A Zotero-first reading workflow toolkit — highlight and comment in the Zotero reader, then turn your highlights into Markdown cards for Obsidian and similar note apps; it can also build academic slide decks from a Zotero item or from your own Zotero notes. Drive it via CLI, Zotero right-click actions, or an MCP server.
 
 ## Features
 
-- **Slide generation** — 7 academic styles, 5 detail levels, 3 languages; outputs Obsidian Slides / Marp–compatible Markdown or PPTX
-- **Atomic card generation** — Zettelkasten cards with cross-paper links and knowledge-base integration
-- **Usage guide** — describe what you want in natural language; a chosen LLM replies with the exact CLI command
+- **Highlight suggestions** — passages worth highlighting (verified verbatim against the PDF), saved as a Zotero note to consult while reading
+- **Summary notes and slide decks** — build a deck from a Zotero item and save the summary as a Zotero note on it; long papers are processed in batches
+- **Notes to slides** — build a deck (Markdown or PPTX) with your own Zotero notes as the only source
+- **Highlights to cards** — Zotero highlights and comments → one Markdown card each (verbatim quote, page, link back), written straight into your vault
+- **Zotero right-click actions** — run everything from inside Zotero via Actions & Tags, no terminal needed
 - **MCP server** — exposes the tools over the Model Context Protocol; any MCP-capable LLM platform can call it (stdio + Streamable HTTP)
 - **Multi-provider** — Google Gemini / OpenAI / Anthropic / Ollama / NVIDIA NIM
 
 ## Design
 
 ```text
-PDF / URL / topic
+Zotero item (PDF)
   │
-  ├─► uv run slides   →  Markdown slides (Obsidian Slides Extended compatible)
-  │        (edit by hand, read deeply)
+  ├─► before reading: zotero-lit highlights  →  highlight suggestions (Zotero note)
+  │                   slides --zotero        →  slide deck + summary note
   │
-  └─► uv run zettel   →  output/zettelkasten_notes/{citekey}/
-           (optionally --slides-file to reuse your edited slides)
-                │
-                └──► import into a note app (Obsidian / any Markdown app)
+  ├─► while reading:  highlight and comment in the Zotero reader (you)
+  │
+  └─► after reading:  zotero-lit cards       →  Markdown cards → note app (Obsidian / ProgramVerse)
+                      slides --from-note     →  slide deck from your Zotero notes
 ```
 
-Knowledge management (search, links, graphs) is handled by the note app; this tool focuses on **generating high-quality Markdown content**.
+Cards come from the passages you highlighted and the comments you wrote; knowledge management (search, links, graphs) is handled by the note app.
 
 ## Quick Start
 
@@ -41,13 +43,14 @@ cp .env.example .env   # Windows: copy .env.example .env; fill in at least one A
 uv run setup           # auto-detect available providers and show suggestions
 ```
 
-Usage:
+Usage (`ITEM` is a Zotero item key, a `zotero://select` link or a citekey):
 
 ```bash
-uv run slides --pdf paper.pdf                              # slides from a PDF
-uv run slides --url https://arxiv.org/abs/1234 --style teaching
-uv run zettel --pdf paper.pdf --detail comprehensive      # atomic cards
-uv run zettel --pdf paper.pdf --slides-file output/slides/paper.md   # reuse edited slides
+uv run zotero-lit highlights ITEM --note          # highlight suggestions, saved as a Zotero note
+uv run slides --zotero ITEM --zotero-note         # slide deck + summary saved as a Zotero note
+uv run zotero-lit cards ITEM --profile act        # highlights → vault cards
+uv run slides --from-note NOTEKEY --format both   # Markdown and PPTX decks from your own Zotero note
+uv run zotero-lit actions                         # generate the Zotero right-click actions import file
 ```
 
 ## LLM Providers
@@ -71,9 +74,8 @@ Put any provider's API key in `.env`:
 | `uv run setup` | Detect LLM connectivity, show setup suggestions |
 | `uv run guide` | Print the tool usage guide (paste into any LLM) |
 | `uv run guide "request" --provider X` | Have a chosen LLM reply with the CLI command for your "request" |
-| `uv run slides --pdf paper.pdf` | Generate slides from a PDF |
-| `uv run zettel --pdf paper.pdf` | Generate atomic cards from a PDF |
-| `uv run slides --zotero ITEM --zotero-note` | Take the PDF from Zotero and save the slide summary as a Zotero note on that item |
+| `uv run slides --zotero ITEM --zotero-note` | Take the PDF from Zotero, build a deck and save the summary as a Zotero note on that item |
+| `uv run slides --from-note NOTE...` | Build a deck from one or more Zotero notes only (no PDF, nothing written back to Zotero) |
 | `uv run zotero-lit highlights ITEM --note` | Highlight suggestions (verified verbatim against the PDF), saved as a Zotero note for the reader |
 | `uv run zotero-lit cards ITEM --out <vault inbox>` | Turn your Zotero reader highlights and comments into Markdown cards |
 | `uv run zotero-lit cards ITEM... --profile act` | Write cards straight into the vault's ACT layout (`{citekey}/{citekey}.md` + `cards/`) |
@@ -86,9 +88,13 @@ Full options: run `uv run <command> --help`, or `uv run guide` to print every op
 
 Highlight and comment in the Zotero reader first, then turn the annotations into cards. `ITEM` is a Zotero item key, a `zotero://select` link or a citekey; the PDF and citekey come straight from your local Zotero, with no `.bib` export.
 
-1. **Before reading**: `uv run zotero-lit highlights ITEM --note` lists passages worth highlighting. Every passage is matched verbatim against the PDF and dropped if not found; saved as a child note, it shows in the reader sidebar. For an overview, `uv run slides --zotero ITEM --zotero-note` saves the slide summary as a note too.
+1. **Before reading**: `uv run zotero-lit highlights ITEM --note` lists passages worth highlighting. Every passage is matched verbatim against the PDF and dropped if not found; saved as a child note, it shows in the reader sidebar. For an overview, `uv run slides --zotero ITEM --zotero-note` builds a slide deck and saves its summary as a note too.
 2. **While reading**: highlight in the Zotero reader and write your thoughts in the annotation comment. Colors can carry meaning (e.g. yellow = claim).
 3. **After reading**: `uv run zotero-lit cards ITEM --out <vault inbox> --color-label yellow=claim`. One card per annotation: verbatim quote, page, a `zotero://open-pdf` link back to the reader, and your comment, plus a `{citekey}-index.md`. Re-runs keep existing cards (`--force` overwrites); cards whose annotation was deleted in Zotero are reported, not deleted. Re-running `--zotero-note` / `--note` overwrites the previous generated note only if you have not edited it; otherwise a new note is created.
+
+4. **After note-taking**: `uv run slides --from-note NOTE [NOTE ...]` builds a deck from the notes you wrote in Zotero (merged in the given order, keeping headings, lists and math). It only writes the deck, never back to Zotero; it warns if a source note was generated by this tool and not yet edited (summary, highlight suggestions), or if a note holds images it cannot read.
+
+**Input for summaries and decks**: `slides --zotero` shares the layout-aware extraction with highlight suggestions. References are stripped from the body text only, so figure captions and table notes placed after the body still reach the model. The single-pass limit defaults to 120,000 characters; lower it with `--max-chars` or `SLIDES_MAX_CHARS` for models with a smaller context. Longer papers are split at page or paragraph boundaries into batches; each batch is condensed first and the results are merged into one deck or summary, with the batch count in the warnings. If any batch fails, nothing is written. Papers needing more than 6 batches (usually whole books) stop before any model call, with a suggestion to build the deck from notes instead.
 
 PDF extraction infers the layout from page geometry: single, two and three columns are supported, full-width blocks such as the title and abstract come first, and body text flows around mid-page full-width figures. Publisher cover pages, download watermarks and manuscript line numbers are kept out of the body text. Pages whose layout cannot be determined reliably are listed in the warnings. Only PDFs with copyable text are supported: scanned PDFs (including those with an OCR text layer) are rejected with an error; watermarked drafts (Accepted Article, preprints, etc.) are processed with a warning suggesting the published version. `scripts/eval_layout.py` measures extraction quality on your own Zotero library (journal PDFs stay out of version control).
 
@@ -99,7 +105,7 @@ Setup: Zotero Settings → Advanced → enable "Allow other applications on this
 **Run from a Zotero right-click** ([Actions & Tags](https://github.com/windingwind/zotero-actions-tags) plugin) in two steps:
 
 1. In this repo, run `uv run zotero-lit actions`. It writes `output/zotero-actions/claude-lit-actions.yml` with this machine's project location filled in (`uv` is found at run time, or set it with `--uv`).
-2. In Zotero → Settings → Actions & Tags, click Import and pick that file. You get four right-click actions: summary note, highlight candidates, and cards (item menu and reader menu).
+2. In Zotero → Settings → Actions & Tags, click Import and pick that file. You get five right-click actions: summary note, highlight candidates, cards (item menu and reader menu), and notes to slides. Run "notes to slides" with Zotero notes selected; the popup shows where the deck was written.
 
 Delete any actions you created by hand first, or the menu shows duplicates. After moving or updating the project, regenerate and import again; the fixed keys overwrite the old actions. The actions call the CLI with `--json` (stdout is a single line of JSON). Details, test checklist and troubleshooting: [`scripts/zotero-actions/`](scripts/zotero-actions/README.md).
 
@@ -115,7 +121,26 @@ uv run mcp-server --transport http --port 8765     # Streamable HTTP (remote pla
 claude mcp add lit-workflow -- uv --directory /path/to/claude_lit_workflow run mcp-server
 ```
 
-Provides 7 tools (generate_slides / generate_zettel / zotero_highlight_guide / zotero_annotation_cards / check_setup / list_options / read_output), 6 resources (templates, styles, custom requirements, sanitized settings), and 2 prompts (fully rendered prompts). Generation runs on the server-side LLM; the API key stays in the server process and is never sent over the protocol. Long-running generation emits progress notifications (set client tool timeout ≥ 360s).
+Provides 7 tools (generate_slides / generate_zettel / zotero_highlight_guide / zotero_annotation_cards / check_setup / list_options / read_output), 6 resources (templates, styles, custom requirements, sanitized settings), and 2 prompts (fully rendered prompts, both no longer developed). `generate_slides` takes `zotero_item` (an item) or `zotero_notes` (a list of note keys) as its source. Generation runs on the server-side LLM; the API key stays in the server process and is never sent over the protocol. Long-running generation emits progress notifications (set client tool timeout ≥ 360s).
+
+## No longer developed (still available)
+
+With Zotero as the starting point for reading and note-taking, the features below get no new features or quality fixes but keep working. Running them prints one line on stderr (stdout, `--json`, exit codes and output files are unchanged), and MCP results note it in `warnings`. Removal will be decided separately; existing cards and knowledge-base data are not affected.
+
+| Feature | Use instead |
+|---------|-------------|
+| `uv run zettel` (model-generated cards from PDF / URL / knowledge base) | `uv run zotero-lit cards ITEM` (cards from your Zotero highlights) |
+| `uv run slides --pdf` / `--url` / `--from-kb` / `--analyze-first` / topic only | `uv run slides --zotero ITEM` or `--from-note NOTE` |
+| MCP `generate_zettel`, `zettel-prompt` | `zotero_annotation_cards` |
+| MCP `slides-prompt` (errors on `zotero_item`), `generate_slides` with PDF / URL / topic | `generate_slides` with `zotero_item` or `zotero_notes` |
+
+```bash
+uv run slides --pdf paper.pdf --style teaching             # legacy source, still works
+uv run zettel --pdf paper.pdf --detail comprehensive
+uv run zettel --pdf paper.pdf --no-ground                  # disable verbatim grounding (on by default)
+```
+
+> **Grounding gate (zettel, on by default)**: each card's core must trace back verbatim to the source; cards that cannot be located are **erased**, and CJK cards that cannot be located are **quarantined** in `_needs_cjk_check/`. A `{card_id}.grounding.json` sidecar records provenance. Disable with `--no-ground`.
 
 ## Templates & Config (cwd Override)
 
@@ -168,4 +193,4 @@ MIT License — see [LICENSE](LICENSE). Copyright (c) 2025-2026 Sau-Chin Chen.
 
 ---
 
-**Version**: 0.12.0 ｜ **Updated**: 2026-08-02
+**Version**: 0.12.0 ｜ **Updated**: 2026-12-13 (Zotero first: layout-aware summaries, batched long papers, notes to slides; zettel and non-Zotero sources no longer developed)

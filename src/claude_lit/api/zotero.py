@@ -19,6 +19,7 @@ import re
 from bisect import bisect_right
 from collections import Counter
 from dataclasses import dataclass
+from html.parser import HTMLParser
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -306,6 +307,162 @@ def save_slides_note(
     return upsert_generated_note(client, item_key, note_html, SUMMARY_TAG)
 
 
+# ── Zotero 筆記 → 簡報來源 ───────────────────────────────────────────────────
+
+GENERATED_NOTE_TAGS = (SUMMARY_TAG, HIGHLIGHT_GUIDE_TAG)
+_BLOCK_TAGS = {"p", "div", "blockquote", "section", "article", "figure", "figcaption", "table", "hr"}
+
+
+class _NoteText(HTMLParser):
+    """Zotero 筆記 HTML → 純文字：保留標題層級（#）、條列（- / 1.）、數學式（$…$、$$…$$）。"""
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.out: List[str] = []
+        self.lists: List[List[Any]] = []   # [標籤, 下一個編號]
+        self.pre = 0
+        self.images = 0
+
+    def _break(self, n: int = 2):
+        self.out.append("\n" * n)
+
+    def handle_starttag(self, tag, attrs):
+        a = dict(attrs)
+        if re.fullmatch(r"h[1-6]", tag):
+            self._break()
+            self.out.append("#" * int(tag[1]) + " ")
+        elif tag in _BLOCK_TAGS:
+            self._break()
+        elif tag == "br":
+            self._break(1)
+        elif tag in ("ul", "ol"):
+            self.lists.append([tag, 1])
+        elif tag == "li":
+            depth = max(len(self.lists), 1)
+            kind = self.lists[-1] if self.lists else ["ul", 1]
+            mark = f"{kind[1]}. " if kind[0] == "ol" else "- "
+            if kind[0] == "ol":
+                kind[1] += 1
+            self._break(1)
+            self.out.append("  " * (depth - 1) + mark)
+        elif tag == "pre":
+            self.pre += 1
+            self._break()
+        elif tag == "img":
+            self.images += 1
+        elif tag in ("strong", "b"):
+            self.out.append("**")
+        elif tag == "tr":
+            self._break(1)
+        elif tag in ("td", "th"):
+            self.out.append(" | ")
+
+    def handle_endtag(self, tag):
+        if re.fullmatch(r"h[1-6]", tag) or tag in _BLOCK_TAGS:
+            self._break()
+        elif tag in ("ul", "ol"):
+            if self.lists:
+                self.lists.pop()
+            self._break(1)
+        elif tag == "pre":
+            self.pre = max(self.pre - 1, 0)
+            self._break()
+        elif tag in ("strong", "b"):
+            self.out.append("**")
+
+    def handle_data(self, data):
+        self.out.append(data if self.pre else re.sub(r"\s+", " ", data))
+
+    def text(self) -> str:
+        raw = "".join(self.out).replace("****", "")
+        lines = [ln.rstrip() for ln in raw.split("\n")]
+        # 行首的多餘空白（條列縮排以外）去掉
+        lines = [ln if re.match(r"^ *(?:- |\d+\. )", ln) else ln.strip() for ln in lines]
+        text = "\n".join(lines)
+        return re.sub(r"\n{3,}", "\n\n", text).strip()
+
+
+def note_html_to_text(note_html: str) -> Tuple[str, int]:
+    """回傳 (純文字, 圖片數)。"""
+    parser = _NoteText()
+    parser.feed(note_html or "")
+    parser.close()
+    return parser.text(), parser.images
+
+
+@dataclass
+class NotesInput:
+    title: str
+    text: str
+    note_keys: List[str]
+    parent_key: Optional[str]
+    warnings: List[str]
+
+
+def _is_unedited_generated(note: Dict[str, Any]) -> bool:
+    """本工具產生、且版本號仍與寫入時相同（沒被人改過）；沒有寫入紀錄時保守視為未編修。"""
+    tags = {t.get("tag") for t in note.get("tags") or []}
+    tag = next((t for t in GENERATED_NOTE_TAGS if t in tags), None)
+    if not tag:
+        return False
+    rec = _load_note_state().get(note.get("key", ""))
+    if rec and rec.get("version") is not None and note.get("version") != rec.get("version"):
+        return False
+    return True
+
+
+def read_zotero_notes(refs: List[str], client: ZoteroClient) -> NotesInput:
+    """讀取一則或多則 Zotero 筆記（依指定順序），轉成簡報來源文字。不讀 PDF。
+
+    Raises:
+        ZoteroError: key 無效、不是筆記，或筆記沒有文字
+    """
+    from claude_lit.integrations.zotero_client import parse_item_ref
+
+    texts: List[str] = []
+    keys: List[str] = []
+    warnings: List[str] = []
+    parent_key: Optional[str] = None
+    first_line = ""
+    for ref in refs:
+        key = parse_item_ref(ref)
+        if not key:
+            raise ZoteroError(
+                f"「{ref}」不是 Zotero 筆記的 key",
+                hint="請給 8 碼的筆記 key 或 zotero://select 連結（在 Zotero 選取筆記後執行右鍵動作即可）",
+            )
+        note = _zotero_call(client.get_item, key)
+        if note.get("itemType") != "note":
+            raise ZoteroError(
+                f"{key} 不是筆記（類型：{note.get('itemType') or '未知'}）",
+                hint="請選取 Zotero 筆記；要從書目的 PDF 產生簡報請改用 --zotero",
+            )
+        text, images = note_html_to_text(note.get("note") or "")
+        if not text.strip():
+            raise ZoteroError(f"筆記 {key} 沒有文字內容", hint="請先在筆記中寫下內容，或改選其他筆記")
+        if images:
+            warnings.append(f"筆記 {key} 含 {images} 張圖片，無法讀取，簡報不含圖片內容")
+        if _is_unedited_generated(note):
+            warnings.append(
+                f"筆記 {key} 是本工具產生、尚未編修的筆記；摘要的摘要會放大錯誤，建議先對照原文編修再產生簡報"
+            )
+        if parent_key is None and note.get("parentItem"):
+            parent_key = note["parentItem"]
+        if not first_line:
+            first_line = text.splitlines()[0].lstrip("#").strip()
+        texts.append(text)
+        keys.append(key)
+
+    title = ""
+    if parent_key:
+        try:
+            title = _zotero_call(client.get_item, parent_key).get("title") or ""
+        except ZoteroError:
+            title = ""
+    title = title or first_line or keys[0]
+    return NotesInput(title, "\n\n---\n\n".join(texts), keys, parent_key, warnings)
+
+
 # ── 1b：畫線候選提示 ──────────────────────────────────────────────────────────
 
 
@@ -589,7 +746,7 @@ def extract_pdf(pdf_path: Path, max_pages: Optional[int] = None) -> ExtractedPDF
     if unsure:
         warnings.append(
             f"第 {_page_list(unsure)} 頁版面無法可靠判定，可能有欄序交錯；"
-            "這些頁的候選仍保留，引文若斷句異常請對照 PDF"
+            "這些頁的文字仍保留，若斷句異常請對照 PDF"
         )
     return ExtractedPDF("\n\n".join(chunks), page_map, warnings, layouts, draft[0] if draft else None)
 

@@ -403,20 +403,24 @@ class TestSlidesNote:
 
     def test_generate_slides_saves_note(self, client, session, tmp_path, monkeypatch):
         import claude_lit.api.slides as smod
-        from claude_lit.api.sources import SourceContent
 
         monkeypatch.setattr(client, "attachment_path", lambda att: tmp_path / "x.pdf")
         captured = {}
+        body = "Introduction. " * 30
+        refs = "References\nSmith, J. (2020). A paper."
 
-        def fake_resolve_source(**kw):
-            captured.update(kw)
-            return SourceContent(content="全文", topic=kw["topic"])
+        def fake_extract(path):
+            captured["pdf"] = path
+            text = body + "\n\n" + refs + "\n\nFigure 1. A caption."
+            page_map = [(0, 1), (len(body) + 2, 2), (len(body) + 2 + len(refs) + 2, 1)]
+            return zmod.ExtractedPDF(text, page_map, ["這是 Accepted Article"], [])
 
         class FakeMaker:
             def __init__(self, **kw):
                 pass
 
             def generate_prompt(self, **kw):
+                captured.update(kw)
                 return "prompt"
 
             def call_llm(self, *a, **kw):
@@ -430,7 +434,7 @@ class TestSlidesNote:
                 Path(path).write_text("md", encoding="utf-8")
                 return path
 
-        monkeypatch.setattr(smod, "resolve_source", fake_resolve_source)
+        monkeypatch.setattr(zmod, "extract_pdf", fake_extract)
         monkeypatch.setattr(smod, "SlideMaker", FakeMaker)
         res = smod.generate_slides(
             SlideRequest(zotero_item="ABCD1234", zotero_note=True,
@@ -439,6 +443,11 @@ class TestSlidesNote:
         )
         assert captured["pdf"] == tmp_path / "x.pdf"
         assert captured["topic"] == "Perceptual symbol systems"
+        # 參考文獻剝除、圖說保留；未定稿警告進入結果
+        assert "Smith, J." not in captured["pdf_content"]
+        assert "Figure 1. A caption." in captured["pdf_content"]
+        assert "這是 Accepted Article" in res.warnings
+        assert res.batches == 1
         assert res.zotero_note_key == "NOTE0001"
         assert res.zotero_item_key == "ABCD1234"
         note = next(c for c in reversed(session.calls) if c[0] == "POST")[2]["json"][0]

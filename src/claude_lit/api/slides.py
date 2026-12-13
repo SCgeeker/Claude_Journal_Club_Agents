@@ -9,13 +9,18 @@ import logging
 import re
 from datetime import datetime
 from pathlib import Path
-from typing import Optional
+from typing import List, Optional
+
+from jinja2 import Template
 
 from claude_lit.generators import SlideMaker
 
-from .errors import LLMGenerationError, ProviderUnavailableError
+from claude_lit.resource_loader import resolve_resource
+
+from .errors import ExtractionError, LLMGenerationError, ProviderUnavailableError
 from .models import SlideRequest, SlideResult
 from .progress import ProgressCallback, ProgressEvent
+from .slide_input import Batch, prepare_paper, resolve_max_chars
 from .sources import resolve_source
 
 logger = logging.getLogger("claude_lit_workflow.api.slides")
@@ -42,10 +47,52 @@ _TOKENS_PER_SLIDE = {
 }
 _MAX_TOKENS_CAP = 16000
 
-# 投影片內容來源上限，對齊 journal_club_template 的 truncate(50000)，避免雙重截斷。
-# 50000 字元 ≈ 13k tokens（中文最壞約 25k），加上 _MAX_TOKENS_CAP(16000) 的輸出，
-# 仍在後端 context 65536 之內；一般期刊論文正文可完整涵蓋至 References 前。
+# 舊來源（PDF、URL、知識庫；已停止開發）的內容上限，對齊 journal_club_template 的預設 truncate(50000)。
+# Zotero 書目改用版面感知抽取與 slide_input 的上限（預設 120000，超過則分批），不受此限。
 _SLIDES_MAX_CHARS = 50000
+_DIGEST_MAX_TOKENS = 4096
+_DIGEST_MAX_POINTS = 40
+
+
+def _zotero_client():
+    from claude_lit.integrations.zotero_client import ZoteroClient
+
+    return ZoteroClient()
+
+
+def _digest_batches(maker, batches: List[Batch], topic: str, request: SlideRequest, emit):
+    """每批整理重點（依序）；任一批失敗即停止，不產生缺段的結果。回傳 (合併內容, provider)。"""
+    template = Template(
+        resolve_resource("templates/prompts/slides_batch_template.jinja2").read_text(encoding="utf-8")
+    )
+    total = len(batches)
+    digests = []
+    provider = None
+    for i, batch in enumerate(batches, 1):
+        emit(ProgressEvent(
+            stage="llm", message=f"正在整理第 {i}/{total} 批重點（{batch.page_range}）...",
+            current=i, total=total,
+        ))
+        prompt = template.render(
+            title=topic, part=i, total=total, pages=batch.page_range, content=batch.text,
+            language=request.language.value, max_points=_DIGEST_MAX_POINTS,
+        )
+        try:
+            out, provider = maker.call_llm(
+                prompt, model=request.model, max_tokens=_DIGEST_MAX_TOKENS, task_type="slides"
+            )
+        except RuntimeError as e:
+            raise ProviderUnavailableError(
+                f"第 {i}/{total} 批（{batch.page_range}）LLM 呼叫失敗：{e}；未產生檔案，也未寫入 Zotero",
+                hint="執行 uv run setup 檢查 LLM 供應商設定後重試",
+            ) from e
+        if not (out or "").strip():
+            raise LLMGenerationError(
+                f"第 {i}/{total} 批（{batch.page_range}）沒有產生內容；未產生檔案，也未寫入 Zotero",
+                hint="請更換模型後重試",
+            )
+        digests.append(f"## 第 {i}/{total} 段（{batch.page_range}）\n\n{out.strip()}")
+    return "\n\n".join(digests), provider
 
 
 def _compute_max_tokens(slide_count: int, detail: str) -> int:
@@ -85,29 +132,77 @@ def generate_slides(
         maker_kwargs["ollama_url"] = ollama_url
     maker = SlideMaker(**maker_kwargs)
 
-    # 1. 來源解析（Zotero 書目 → 本機 PDF 路徑）
+    # 1. 來源解析
     zsrc = None
-    pdf = request.pdf
-    if request.zotero_item:
-        from claude_lit.integrations.zotero_client import ZoteroClient
+    notes = None
+    batches = None
+    source_type = "pdf"
+    warnings: list = []
+    max_content_chars = None  # None = 舊來源，沿用模板的 50000
+    if request.zotero_notes:
+        from .zotero import read_zotero_notes
 
-        from .zotero import resolve_zotero_source
+        emit(ProgressEvent(stage="extract", message="正在讀取 Zotero 筆記..."))
+        zotero_client = zotero_client or _zotero_client()
+        notes = read_zotero_notes(request.zotero_notes, zotero_client)
+        max_chars, env_warn = resolve_max_chars(request.max_chars)
+        warnings += env_warn + notes.warnings
+        if len(notes.text) > max_chars:
+            raise ExtractionError(
+                f"筆記合計 {len(notes.text):,} 字元，超過單次上限 {max_chars:,} 字元",
+                hint="請少選幾則筆記，或以 --max-chars／SLIDES_MAX_CHARS 調高上限",
+            )
+        topic = request.topic or notes.title
+        content = notes.text
+        source_type = "zotero_note"
+        max_content_chars = max_chars
+    elif request.zotero_item:
+        from .zotero import extract_pdf, resolve_zotero_source
 
         emit(ProgressEvent(stage="extract", message="正在從 Zotero 取得書目與 PDF..."))
-        zotero_client = zotero_client or ZoteroClient()
+        zotero_client = zotero_client or _zotero_client()
         zsrc = resolve_zotero_source(request.zotero_item, zotero_client)
-        pdf = zsrc.pdf_path
-    if pdf or request.url or request.from_kb:
-        emit(ProgressEvent(stage="extract", message="正在抽取內容來源..."))
-    source = resolve_source(
-        topic=request.topic or (zsrc.title if zsrc else None),
-        pdf=pdf,
-        url=request.url,
-        from_kb=request.from_kb,
-        content=request.content,
-        max_chars=_SLIDES_MAX_CHARS,
-    )
-    topic = source.topic or "簡報"
+        emit(ProgressEvent(stage="extract", message="正在抽取 PDF 全文（版面感知）..."))
+        extracted = extract_pdf(zsrc.pdf_path)
+        if len(extracted.text.strip()) < 200:
+            raise ExtractionError(
+                "PDF 幾乎沒有可抽取的文字",
+                hint="可能是掃描檔；本工具只處理可直接複製文字的 PDF",
+            )
+        warnings += extracted.warnings
+        max_chars, env_warn = resolve_max_chars(request.max_chars)
+        warnings += env_warn
+        paper = prepare_paper(extracted.text, extracted.page_map, max_chars)
+        warnings += paper.warnings
+        batches = paper.batches
+        topic = request.topic or zsrc.title
+        content = batches[0].text if len(batches) == 1 else None
+        max_content_chars = max_chars
+    else:
+        if request.pdf or request.url or request.from_kb:
+            emit(ProgressEvent(stage="extract", message="正在抽取內容來源..."))
+        source = resolve_source(
+            topic=request.topic,
+            pdf=request.pdf,
+            url=request.url,
+            from_kb=request.from_kb,
+            content=request.content,
+            max_chars=_SLIDES_MAX_CHARS,
+        )
+        topic = source.topic or "簡報"
+        content = source.content
+        source_type = source.source_type
+        warnings += source.warnings
+
+    max_tokens = _compute_max_tokens(request.slide_count, request.detail.value)
+
+    # 1b. 長論文：每批先整理重點，再合併
+    batched = bool(batches and len(batches) > 1)
+    used_provider = None
+    if batched:
+        content, used_provider = _digest_batches(
+            maker, batches, topic, request, emit
+        )
 
     # 2. Prompt 渲染
     emit(ProgressEvent(stage="prompt", message="正在渲染提示詞..."))
@@ -117,21 +212,25 @@ def generate_slides(
         detail_level=request.detail.value,
         language=request.language.value,
         slide_count=request.slide_count,
-        pdf_content=source.content,
-        source_type=source.source_type,
+        pdf_content=content,
+        source_type=source_type,
         custom_requirements=request.custom_requirements,
+        max_content_chars=max_content_chars,
+        batched=batched,
     )
 
     # 3. LLM 呼叫
-    max_tokens = _compute_max_tokens(request.slide_count, request.detail.value)
-    emit(ProgressEvent(stage="llm", message="正在生成投影片內容..."))
+    emit(ProgressEvent(
+        stage="llm",
+        message="正在合併各批重點並生成投影片..." if batched else "正在生成投影片內容...",
+    ))
     try:
         llm_output, used_provider = maker.call_llm(
             prompt, model=request.model, max_tokens=max_tokens, task_type="slides"
         )
     except RuntimeError as e:
         raise ProviderUnavailableError(
-            f"LLM 呼叫失敗：{e}",
+            f"LLM 呼叫失敗{'（合併各批重點時）' if batched else ''}：{e}",
             hint="執行 uv run setup 檢查 LLM 供應商設定",
         ) from e
 
@@ -185,5 +284,7 @@ def generate_slides(
         zotero_item_key=zsrc.item_key if zsrc else None,
         zotero_note_key=note_key,
         zotero_note_updated=note_updated,
-        warnings=source.warnings,
+        zotero_source_notes=notes.note_keys if notes else [],
+        batches=len(batches) if batches else 1,
+        warnings=warnings,
     )

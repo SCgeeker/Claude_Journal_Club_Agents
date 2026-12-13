@@ -28,6 +28,8 @@ from claude_lit.api import (
     generate_slides,
     list_options,
 )
+from claude_lit.api import deprecation
+from claude_lit.api.deprecation import print_cli_notice
 from claude_lit.api.progress import ProgressEvent
 from claude_lit.cli import script_io
 from claude_lit.utils.prompt_loader import load_custom_requirements
@@ -64,6 +66,8 @@ def _slide_request(args, custom_requirements, *, pdf_arg=None, content=None) -> 
         from_kb=args.from_kb,
         zotero_item=args.zotero,
         zotero_note=args.zotero_note,
+        zotero_notes=args.from_note,
+        max_chars=args.max_chars,
         content=content,
         style=args.style,
         detail=args.detail,
@@ -78,12 +82,27 @@ def _slide_request(args, custom_requirements, *, pdf_arg=None, content=None) -> 
     )
 
 
+def _source_conflict(args):
+    """Zotero 來源與其他來源的互斥檢查；回傳錯誤訊息或 None。"""
+    if args.from_note:
+        if args.zotero:
+            return "--from-note 不能與 --zotero 同時使用"
+        if args.pdf or args.url or args.from_kb or args.analyze_first:
+            return "--from-note 不能與 --pdf / --url / --from-kb / --analyze-first 同時使用"
+        if args.zotero_note:
+            return "--from-note 只產生簡報檔，不寫回 Zotero（不能與 --zotero-note 同時使用）"
+    if args.zotero and (args.pdf or args.url or args.from_kb or args.analyze_first):
+        return "--zotero 不能與 --pdf / --url / --from-kb / --analyze-first 同時使用"
+    return None
+
+
 def _run_json(args) -> int:
-    """--json：給 Zotero 腳本用，只支援 --zotero 來源；stdout 只輸出一行結果 JSON。"""
-    if not args.zotero:
-        return script_io.usage_error("slides", "--json 需要搭配 --zotero")
-    if args.pdf or args.url or args.from_kb or args.analyze_first:
-        return script_io.usage_error("slides", "--zotero 不能與 --pdf / --url / --from-kb / --analyze-first 同時使用")
+    """--json：給 Zotero 腳本用，只支援 --zotero 與 --from-note 來源；stdout 只輸出一行結果 JSON。"""
+    if not args.zotero and not args.from_note:
+        return script_io.usage_error("slides", "--json 需要搭配 --zotero 或 --from-note")
+    conflict = _source_conflict(args)
+    if conflict:
+        return script_io.usage_error("slides", conflict)
 
     def run(item):
         with contextlib.redirect_stdout(sys.stderr):
@@ -101,7 +120,8 @@ def _run_json(args) -> int:
             )
         return result.model_dump(mode="json", exclude={"preview"})
 
-    return script_io.run_json("slides", [args.zotero], run)
+    item = args.zotero or ",".join(args.from_note)
+    return script_io.run_json("slides", [item], run)
 
 
 def print_available_options():
@@ -161,7 +181,7 @@ def main(argv=None):
     load_env_file()
 
     parser = argparse.ArgumentParser(
-        description='投影片生成工具 - 支援7種學術風格、5種詳細程度、3種語言',
+        description='投影片生成工具 - 從 Zotero 書目或筆記產生簡報檔（7 種學術風格、5 種詳細程度、3 種語言）',
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="""
 使用方式：
@@ -169,11 +189,13 @@ def main(argv=None):
   uv run slides <主題> [選項]
 
 範例：
-  uv run slides "深度學習應用" --style modern_academic --slides 15
-  uv run slides --pdf paper.pdf --style modern_academic --detail comprehensive
-  uv run slides "論文簡報" --from-kb 1 --style modern_academic
-  uv run slides "深度學習" --pdf paper.pdf --format markdown
+  uv run slides --zotero ABCD1234 --zotero-note          # 簡報檔＋摘要存成 Zotero 筆記
+  uv run slides --zotero Barsalou-1999 --format both     # citekey 也可以
+  uv run slides --from-note NOTEKEY1 NOTEKEY2            # 由自己的 Zotero 筆記產生簡報檔
   uv run slides --list-options
+
+停止開發（功能照常）：
+  uv run slides --pdf paper.pdf / --url URL / --from-kb 1 / 只給主題
         """
     )
 
@@ -184,6 +206,12 @@ def main(argv=None):
                         help='Zotero 書目（item key、zotero://select 連結或 citekey）；PDF 直接從 Zotero 取得')
     parser.add_argument('--zotero-note', action='store_true',
                         help='把簡報摘要存成該書目的 Zotero 子筆記（需 --zotero）')
+    parser.add_argument('--from-note', nargs='+', metavar='NOTE',
+                        help='以一則或多則 Zotero 筆記（筆記 key 或 zotero://select 連結）為唯一來源，'
+                             '依序合併；不讀 PDF、不寫回 Zotero')
+    parser.add_argument('--max-chars', type=int, default=None, metavar='N',
+                        help='Zotero 書目單次送進模型的字元上限（預設：環境變數 SLIDES_MAX_CHARS 或 120000；'
+                             '超過則分批整理後合併；下限 10000）')
     parser.add_argument('--analyze-first', action='store_true',
                        help='先分析PDF並加入知識庫，再從結構化內容生成投影片')
     parser.add_argument('--from-kb', type=int, metavar='PAPER_ID',
@@ -223,7 +251,11 @@ def main(argv=None):
     args, code = script_io.parse_or_json(parser, argv, "slides")
     if code is not None:
         return code
-    if args.zotero_note and not args.zotero:
+    if args.max_chars is not None and args.max_chars < 10000:
+        if args.json:
+            return script_io.usage_error("slides", "--max-chars 不可小於 10000")
+        parser.error('--max-chars 不可小於 10000')
+    if args.zotero_note and not args.zotero and not args.from_note:
         if args.json:
             return script_io.usage_error("slides", "--zotero-note 需要搭配 --zotero")
         parser.error('--zotero-note 需要搭配 --zotero')
@@ -236,9 +268,10 @@ def main(argv=None):
         return 0
 
     # 參數邏輯檢查（訊息與 exit code 與舊版一致）
-    if not args.topic and not args.from_kb and not args.pdf and not args.url and not args.zotero:
+    if not args.topic and not args.from_kb and not args.pdf and not args.url and not args.zotero \
+            and not args.from_note:
         parser.print_help()
-        print("\n❌ 錯誤：請提供簡報主題、--from-kb、--pdf、--url 或 --zotero")
+        print("\n❌ 錯誤：請提供 --zotero、--from-note、簡報主題、--from-kb、--pdf 或 --url")
         print("💡 提示：使用 --list-options 查看所有可用選項")
         return 1
 
@@ -250,13 +283,17 @@ def main(argv=None):
         print("\n❌ 錯誤：--pdf 和 --url 不能同時使用")
         return 1
 
-    if args.zotero and (args.pdf or args.url or args.from_kb or args.analyze_first):
-        print("\n❌ 錯誤：--zotero 不能與 --pdf / --url / --from-kb / --analyze-first 同時使用")
+    conflict = _source_conflict(args)
+    if conflict:
+        print(f"\n❌ 錯誤：{conflict}")
         return 1
 
     if args.analyze_first and not args.pdf:
         print("\n❌ 錯誤：--analyze-first 需要配合 --pdf 使用")
         return 1
+
+    if not args.zotero and not args.from_note:
+        print_cli_notice(deprecation.CLI_SLIDES)
 
     print("=" * 70)
     print("📊 投影片生成工具")
@@ -269,6 +306,8 @@ def main(argv=None):
         topic_display = f"（從 PDF 推斷：{Path(args.pdf).stem}）"
     elif args.zotero:
         topic_display = f"（從 Zotero 書目：{args.zotero}）"
+    elif args.from_note:
+        topic_display = f"（從 Zotero 筆記：{'、'.join(args.from_note)}）"
     else:
         topic_display = "（未指定）"
     print(f"\n主題：{topic_display}")
@@ -333,6 +372,10 @@ def main(argv=None):
         print(f"🌐 語言模式：{result.language}")
         print(f"📄 輸出格式：{result.output_format}")
         print(f"🤖 使用LLM：{result.provider_used}")
+        if result.batches > 1:
+            print(f"🧩 分批處理：{result.batches} 批")
+        if result.zotero_source_notes:
+            print(f"🗒️  來源筆記：{'、'.join(result.zotero_source_notes)}")
         if result.zotero_note_key:
             action = "覆寫上次未編輯的筆記" if result.zotero_note_updated else "新建筆記"
             print(f"🗒️  Zotero 筆記：{result.zotero_note_key}（{action}，書目 {result.zotero_item_key}）")

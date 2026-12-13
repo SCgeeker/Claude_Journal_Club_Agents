@@ -1,0 +1,375 @@
+# -*- coding: utf-8 -*-
+"""zotero-first-reading：Zotero 書目的簡報輸入（剝除參考文獻、長論文分批）與由 Zotero 筆記產生簡報檔"""
+
+from pathlib import Path
+
+import pytest
+
+import claude_lit.api.slides as smod
+import claude_lit.api.zotero as zmod
+from claude_lit.api import slide_input as si
+from claude_lit.api.errors import (
+    ExtractionError,
+    LitWorkflowError,
+    ProviderUnavailableError,
+    ZoteroError,
+)
+from claude_lit.api.models import SlideRequest
+from claude_lit.api.prompts import render_slides_prompt
+
+
+def build(pages, asides=None):
+    """模擬 extract_pdf：各頁正文依序相接，之後才是有旁文的頁。"""
+    asides = asides or {}
+    chunks, page_map, pos = [], [], 0
+    for i, main in enumerate(pages, 1):
+        page_map.append((pos, i))
+        chunks.append(main)
+        pos += len(main) + 2
+    for i in sorted(asides):
+        page_map.append((pos, i))
+        chunks.append(asides[i])
+        pos += len(asides[i]) + 2
+    return "\n\n".join(chunks), page_map
+
+
+def para(tag, n=40):
+    return f"[{tag}] " + " ".join(f"word{tag}{k}" for k in range(n)) + "."
+
+
+# ── 拆頁與參考文獻 ────────────────────────────────────────────────────────────
+
+
+class TestReferences:
+    def test_page_units_round_trip(self):
+        text, pm = build(["p1 body", "p2 body", ""], {1: "Figure 1. cap", 3: "Table 2 note"})
+        units = si.page_units(text, pm)
+        assert [(u.page, u.main, u.aside) for u in units] == [
+            (1, "p1 body", "Figure 1. cap"), (2, "p2 body", ""), (3, "", "Table 2 note"),
+        ]
+
+    def test_strip_references_keeps_asides(self):
+        body = para("intro", 200)
+        text, pm = build([body, "Discussion ends here.\nReferences\nSmith, J. (2020).", "Jones, K. (2019)."],
+                         {2: "Figure 3. Caption after references"})
+        units, stripped = si.strip_references(si.page_units(text, pm))
+        assert stripped
+        out = si.render([u.main for u in units], [u.aside for u in units])
+        assert "Discussion ends here." in out
+        assert "Smith" not in out and "Jones" not in out
+        assert "Figure 3. Caption after references" in out
+
+    def test_references_in_front_matter_ignored(self):
+        text, pm = build(["Contents\nReferences\n" + para("a", 300)])
+        units, stripped = si.strip_references(si.page_units(text, pm))
+        assert not stripped and "Contents" in units[0].main
+
+
+# ── 分批 ──────────────────────────────────────────────────────────────────────
+
+
+def _paragraphs(text):
+    return [p for p in text.split("\n") if p.startswith("[")]
+
+
+class TestBatches:
+    def test_under_limit_single_batch(self):
+        text, pm = build([para(i) for i in range(5)], {2: "[cap2] Figure"})
+        paper = si.prepare_paper(text, pm, 100000)
+        assert len(paper.batches) == 1 and not paper.warnings
+        assert paper.batches[0].text == text   # 沒有參考文獻時與 extract_pdf 全文相同
+
+    def test_over_limit_covers_everything_once(self):
+        pages = ["\n".join(para(f"{p}-{k}") for k in range(6)) for p in range(1, 13)]
+        asides = {3: "[cap3] Figure 3. caption", 9: "[cap9] Table 9 note"}
+        text, pm = build(pages, asides)
+        paper = si.prepare_paper(text, pm, 12000)
+        assert 1 < len(paper.batches) <= si.MAX_BATCHES
+        assert f"分成 {len(paper.batches)} 批" in paper.warnings[0]
+        got = [p for b in paper.batches for p in _paragraphs(b.text)]
+        want = _paragraphs("\n".join(pages)) + ["[cap3] Figure 3. caption", "[cap9] Table 9 note"]
+        assert sorted(got) == sorted(want) and len(got) == len(set(got))
+        for b in paper.batches:
+            assert len(b.text) <= 12000
+        # 旁文跟著原頁所屬的批次
+        for tag, page in (("[cap3]", 3), ("[cap9]", 9)):
+            b = next(b for b in paper.batches if tag in b.text)
+            assert f"[{page}-5]" in b.text
+
+    def test_long_page_split_at_paragraphs(self):
+        page = "\n".join(para(k, 60) for k in range(80))
+        text, pm = build([page])
+        batches = si.make_batches(si.page_units(text, pm), 15000)
+        assert len(batches) > 1
+        assert "\n".join(b.text for b in batches) == page
+        for b in batches:
+            assert b.text.startswith("[") and b.text.endswith(".")   # 沒有切在段落中間
+
+    def test_too_many_batches_stops(self):
+        pages = [para(p, 2000) for p in range(30)]
+        text, pm = build(pages)
+        with pytest.raises(ExtractionError) as e:
+            si.prepare_paper(text, pm, 20000)
+        assert "--from-note" in e.value.hint
+
+    def test_max_chars_env(self, monkeypatch):
+        monkeypatch.delenv(si.ENV_MAX_CHARS, raising=False)
+        assert si.resolve_max_chars(None) == (120000, [])
+        monkeypatch.setenv(si.ENV_MAX_CHARS, "60000")
+        assert si.resolve_max_chars(None) == (60000, [])
+        assert si.resolve_max_chars(30000) == (30000, [])
+        monkeypatch.setenv(si.ENV_MAX_CHARS, "abc")
+        n, warns = si.resolve_max_chars(None)
+        assert n == 120000 and warns
+
+
+# ── generate_slides（Zotero 書目） ───────────────────────────────────────────
+
+
+class FakeSrc:
+    item_key = "ABCD1234"
+    title = "A long paper"
+    cite_key = "Doe-2024"
+    attachments = [{"key": "PDF00001"}]
+    pdf_path = Path("/nonexistent/paper.pdf")
+
+
+class FakeMaker:
+    calls = []
+    fail_on = None
+
+    def __init__(self, **kw):
+        pass
+
+    def generate_prompt(self, **kw):
+        FakeMaker.last_prompt = kw
+        return "FINAL " + (kw.get("pdf_content") or "")
+
+    def call_llm(self, prompt, **kw):
+        FakeMaker.calls.append(prompt)
+        if FakeMaker.fail_on == len(FakeMaker.calls):
+            raise RuntimeError("quota exceeded")
+        if prompt.startswith("FINAL"):
+            return "===投影片1===\n標題：重點\n內容：\n• 一\n", "fake"
+        return f"- 重點 {len(FakeMaker.calls)}", "fake"
+
+    def parse_slides(self, out):
+        return [{"title": "投影片1", "content": "標題：重點\n內容：\n• 一", "type": "content"}]
+
+    def create_markdown(self, slides, path, **kw):
+        Path(path).parent.mkdir(parents=True, exist_ok=True)
+        Path(path).write_text("md", encoding="utf-8")
+        return path
+
+
+@pytest.fixture
+def paper(monkeypatch):
+    FakeMaker.calls = []
+    FakeMaker.fail_on = None
+    state = {"text": None, "notes": []}
+    monkeypatch.setattr(smod, "SlideMaker", FakeMaker)
+    monkeypatch.setattr(zmod, "resolve_zotero_source", lambda ref, client: FakeSrc())
+    monkeypatch.setattr(zmod, "extract_pdf", lambda p: zmod.ExtractedPDF(*state["text"], [], []))
+    monkeypatch.setattr(zmod, "save_slides_note", lambda *a, **k: state["notes"].append(a) or ("N1", False))
+    monkeypatch.delenv(si.ENV_MAX_CHARS, raising=False)
+    return state
+
+
+def _long_paper(n_pages=12):
+    pages = ["\n".join(para(f"{p}-{k}") for k in range(6)) for p in range(1, n_pages + 1)]
+    return build(pages)
+
+
+class TestZoteroSlides:
+    def test_normal_length_single_call(self, paper, tmp_path):
+        paper["text"] = build([para(i) for i in range(5)])
+        res = smod.generate_slides(
+            SlideRequest(zotero_item="ABCD1234", output_path=tmp_path / "s.md"), zotero_client=object()
+        )
+        assert len(FakeMaker.calls) == 1 and res.batches == 1
+        assert FakeMaker.last_prompt["max_content_chars"] == 120000
+        assert FakeMaker.last_prompt["batched"] is False
+
+    def test_long_paper_batched(self, paper, tmp_path):
+        paper["text"] = _long_paper()
+        events = []
+        res = smod.generate_slides(
+            SlideRequest(zotero_item="ABCD1234", zotero_note=True, max_chars=12000,
+                         output_path=tmp_path / "s.md"),
+            zotero_client=object(), progress=events.append,
+        )
+        n = res.batches
+        assert n > 1 and len(FakeMaker.calls) == n + 1
+        assert any(f"分成 {n} 批" in w for w in res.warnings)
+        assert FakeMaker.last_prompt["batched"] is True
+        merged = FakeMaker.last_prompt["pdf_content"]
+        assert merged.index("第 1/") < merged.index(f"第 {n}/")
+        assert [e.current for e in events if e.total == n] == list(range(1, n + 1))
+        assert paper["notes"]   # 摘要筆記與簡報檔用同一份輸入
+
+    def test_batch_failure_stops(self, paper, tmp_path):
+        paper["text"] = _long_paper()
+        FakeMaker.fail_on = 2
+        out = tmp_path / "s.md"
+        with pytest.raises(ProviderUnavailableError) as e:
+            smod.generate_slides(
+                SlideRequest(zotero_item="ABCD1234", zotero_note=True, max_chars=12000, output_path=out),
+                zotero_client=object(),
+            )
+        assert "第 2/" in str(e.value)
+        assert not out.exists() and not paper["notes"]
+
+    def test_too_long_no_llm_call(self, paper, tmp_path):
+        paper["text"] = build([para(p, 2000) for p in range(30)])
+        with pytest.raises(ExtractionError):
+            smod.generate_slides(
+                SlideRequest(zotero_item="ABCD1234", max_chars=20000, output_path=tmp_path / "s.md"),
+                zotero_client=object(),
+            )
+        assert FakeMaker.calls == []
+
+    def test_scanned_pdf_no_llm_call(self, paper, tmp_path, monkeypatch):
+        def scanned(p):
+            raise ExtractionError("這是掃描檔，本工具只處理可直接複製文字的 PDF")
+        monkeypatch.setattr(zmod, "extract_pdf", scanned)
+        with pytest.raises(ExtractionError, match="掃描檔"):
+            smod.generate_slides(SlideRequest(zotero_item="ABCD1234", output_path=tmp_path / "s.md"),
+                                 zotero_client=object())
+        assert FakeMaker.calls == []
+
+
+# ── Zotero 筆記 → 簡報檔 ──────────────────────────────────────────────────────
+
+
+class NoteClient:
+    def __init__(self, items):
+        self.items = items
+
+    def get_item(self, key):
+        from claude_lit.integrations.zotero_client import ZoteroClientError
+        if key not in self.items:
+            raise ZoteroClientError(f"Zotero 找不到資源：items/{key}")
+        return self.items[key]
+
+
+NOTES = {
+    "ABCD1234": {"key": "ABCD1234", "itemType": "journalArticle", "title": "Perceptual symbol systems"},
+    "NOTE0001": {"key": "NOTE0001", "itemType": "note", "parentItem": "ABCD1234", "version": 5, "tags": [],
+                 "note": "<h1>我的筆記</h1><p>知覺符號是<strong>模態</strong>的。</p>"
+                         "<ul><li>論點一</li><li>論點二</li></ul><pre class=\"math\">$$E=mc^2$$</pre>"},
+    "NOTE0002": {"key": "NOTE0002", "itemType": "note", "parentItem": "ABCD1234", "version": 9,
+                 "tags": [{"tag": zmod.SUMMARY_TAG}], "note": "<h1>簡報摘要：x</h1><p>模型寫的</p>"},
+    "NOTE0003": {"key": "NOTE0003", "itemType": "note", "version": 1, "tags": [],
+                 "note": "<p>獨立筆記標題</p><p>內文<img data-attachment-key=\"IMG00001\"></p>"},
+    "NOTE0004": {"key": "NOTE0004", "itemType": "note", "version": 1, "tags": [], "note": "<p> </p>"},
+}
+
+
+class TestNotes:
+    def test_html_to_text(self):
+        text, images = zmod.note_html_to_text(NOTES["NOTE0001"]["note"])
+        assert text == "# 我的筆記\n\n知覺符號是**模態**的。\n\n- 論點一\n- 論點二\n\n$$E=mc^2$$"
+        assert images == 0
+
+    def test_read_notes_order_and_title(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("CLAUDE_LIT_STATE_DIR", str(tmp_path))
+        res = zmod.read_zotero_notes(["NOTE0003", "NOTE0001"], NoteClient(NOTES))
+        assert res.text.index("獨立筆記標題") < res.text.index("我的筆記")
+        assert res.title == "Perceptual symbol systems"   # 取自第一則有所屬書目的筆記
+        assert any("圖片" in w for w in res.warnings)
+
+    def test_standalone_note_title(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("CLAUDE_LIT_STATE_DIR", str(tmp_path))
+        res = zmod.read_zotero_notes(["NOTE0003"], NoteClient(NOTES))
+        assert res.title == "獨立筆記標題"
+
+    def test_generated_note_warns(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("CLAUDE_LIT_STATE_DIR", str(tmp_path))
+        res = zmod.read_zotero_notes(["NOTE0002"], NoteClient(NOTES))
+        assert any("尚未編修" in w for w in res.warnings)
+        # 寫入紀錄的版本號與現在不同 → 人改過，不警告
+        (tmp_path / "zotero_notes.json").write_text(
+            '{"NOTE0002": {"parent": "ABCD1234", "tag": "claude-lit/summary", "version": 3}}', encoding="utf-8")
+        res = zmod.read_zotero_notes(["NOTE0002"], NoteClient(NOTES))
+        assert not any("尚未編修" in w for w in res.warnings)
+
+    @pytest.mark.parametrize("ref,msg", [("ABCD1234", "不是筆記"), ("NOTE0004", "沒有文字"),
+                                         ("NOTE9999", "找不到"), ("not a key", "不是 Zotero 筆記")])
+    def test_bad_notes(self, ref, msg):
+        with pytest.raises(ZoteroError, match=msg):
+            zmod.read_zotero_notes([ref], NoteClient(NOTES))
+
+    def test_generate_from_notes(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("CLAUDE_LIT_STATE_DIR", str(tmp_path))
+        FakeMaker.calls = []
+        FakeMaker.fail_on = None
+        monkeypatch.setattr(smod, "SlideMaker", FakeMaker)
+        monkeypatch.setattr(zmod, "extract_pdf", lambda p: pytest.fail("不應讀取 PDF"))
+        monkeypatch.setattr(zmod, "save_slides_note", lambda *a, **k: pytest.fail("不應寫回 Zotero"))
+        res = smod.generate_slides(
+            SlideRequest(zotero_notes=["NOTE0001"], output_path=tmp_path / "s.md"),
+            zotero_client=NoteClient(NOTES),
+        )
+        assert FakeMaker.last_prompt["source_type"] == "zotero_note"
+        assert "論點一" in FakeMaker.last_prompt["pdf_content"]
+        assert res.topic == "Perceptual symbol systems"
+        assert res.zotero_source_notes == ["NOTE0001"] and res.zotero_note_key is None
+        assert not res.warnings
+
+    def test_validation(self):
+        with pytest.raises(ValueError, match="不寫回"):
+            SlideRequest(zotero_notes=["NOTE0001"], zotero_note=True)
+        with pytest.raises(ValueError):
+            SlideRequest(zotero_notes=["NOTE0001"], zotero_item="ABCD1234")
+        with pytest.raises(ValueError):
+            SlideRequest(zotero_notes=[])
+        assert SlideRequest(zotero_notes=["NOTE0001"]).from_zotero
+        assert not SlideRequest(topic="x").from_zotero
+
+
+def test_prompt_template_note_source():
+    from claude_lit.generators import SlideMaker
+    p = SlideMaker(llm_provider="ollama").generate_prompt(
+        topic="t", pdf_content="筆記內容", source_type="zotero_note")
+    assert "唯一來源" in p and "筆記內容" in p
+
+
+def test_prompt_template_no_truncation_for_zotero():
+    from claude_lit.generators import SlideMaker
+    content = "x " * 50000   # 100,000 字元
+    p = SlideMaker(llm_provider="ollama").generate_prompt(
+        topic="t", pdf_content=content, max_content_chars=120000)
+    assert content.strip() in p
+
+
+@pytest.mark.parametrize("kw", [{"zotero_item": "ABCD1234"}, {"zotero_notes": ["NOTE0001"]}])
+def test_render_slides_prompt_rejects_zotero(kw):
+    with pytest.raises(LitWorkflowError) as e:
+        render_slides_prompt(SlideRequest(**kw))
+    assert "generate_slides" in str(e.value) + (e.value.hint or "")
+
+
+def test_real_pdf_references_stripped_caption_kept(tmp_path):
+    """實際走 extract_pdf：參考文獻之後的圖說仍送進模型"""
+    from tests.unit.test_zotero import _make_pdf
+
+    words = "The perceptual symbol theory predicts modal simulation during comprehension".split()
+
+    def body(tag, n):
+        return [(72, 720 - 14 * i, f"{tag} line {i} " + " ".join(words)) for i in range(n)]
+
+    p2 = body("P2", 20) + [
+        (72, 420, "References", 11, "F2"),
+        (72, 400, "Smith, J. (2020). Something. Journal, 1, 2."),
+        (72, 386, "Jones, K. (2019). Other. Journal, 3, 4."),
+        (72, 90, "Figure 1. Mean reading times by condition", 7),
+    ]
+    pdf = tmp_path / "p.pdf"
+    _make_pdf(pdf, [body("P1", 40), p2])
+    ex = zmod.extract_pdf(pdf)
+    paper = si.prepare_paper(ex.text, ex.page_map, 120000)
+    text = paper.batches[0].text
+    assert paper.references_stripped
+    assert "Smith, J." not in text and "Jones, K." not in text
+    assert "Figure 1. Mean reading times" in text
+    assert "P2 line 19" in text

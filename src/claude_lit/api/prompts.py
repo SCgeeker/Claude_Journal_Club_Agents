@@ -16,7 +16,7 @@ from jinja2 import Template
 from claude_lit.generators import SlideMaker
 from claude_lit.resource_loader import resolve_resource
 
-from .errors import CiteKeyMissingError
+from .errors import CiteKeyMissingError, LitWorkflowError
 from .models import SlideRequest, ZettelRequest
 from .sources import SourceContent, resolve_source
 
@@ -71,7 +71,15 @@ def resolve_cite_key(request: ZettelRequest, source: SourceContent) -> str:
 
 
 def render_slides_prompt(request: SlideRequest) -> str:
-    """渲染投影片生成提示詞（journal_club_template.jinja2）"""
+    """渲染投影片生成提示詞（journal_club_template.jinja2）。已停止開發。
+
+    Zotero 書目或筆記來源一律報錯：提示詞無法帶入書目內容，改用 generate_slides。
+    """
+    if request.zotero_item or request.zotero_notes:
+        raise LitWorkflowError(
+            "slides-prompt 已停止開發，不支援 Zotero 書目或筆記來源（無法帶入論文內容）",
+            hint="改用 generate_slides 的 zotero_item 或 zotero_notes，由伺服器端讀取 Zotero 後生成",
+        )
     source = resolve_source(
         topic=request.topic,
         pdf=request.pdf,

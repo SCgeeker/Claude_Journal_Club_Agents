@@ -4,17 +4,23 @@
 
 ## 專案概述
 
-**Claude Lit Workflow** 是整合筆記 App 的論文工作流套件。
-從 PDF 生成投影片與 Zettelkasten 原子卡片，輸出純 Markdown，可直接匯入 Obsidian 等筆記工具。
+**Claude Lit Workflow** 是以 Zotero 為起點的論文閱讀工作流套件（2026-12-13 維護者決定，openspec change `zotero-first-reading`）。
+卡片來自使用者在 Zotero 親自畫的線與註解；簡報檔由 Zotero 書目或使用者的 Zotero 筆記產生。輸出純 Markdown，可直接匯入 Obsidian 等筆記工具。
 
 ### 核心功能（活躍開發）
 
-- **投影片生成** (`uv run slides`): PDF → Markdown 投影片（Obsidian Slides Extended 相容）
-- **原子卡片生成** (`uv run zettel`): PDF / slides → Zettelkasten 卡片
-- **Zotero 閱讀流程** (`uv run zotero-lit`、`slides --zotero`): 畫線候選提示、簡報摘要回寫 Zotero 筆記、Zotero 畫線 → 卡片
+- **Zotero 閱讀流程** (`uv run zotero-lit`): 畫線候選提示、Zotero 畫線 → 卡片（vault profile）、右鍵動作匯入檔
+- **簡報檔與摘要筆記** (`uv run slides --zotero`): 版面感知抽取（`api.zotero.extract_pdf`）、參考文獻只從正文剝除、長論文分批（`api/slide_input.py`，`--max-chars`／`SLIDES_MAX_CHARS`，預設 120,000、最多 6 批）
+- **筆記轉簡報檔** (`uv run slides --from-note`): Zotero 筆記為唯一來源，不讀 PDF、不寫回 Zotero
 - **設定助手** (`uv run setup`): 偵測 LLM 連線、給出設定建議
 - **使用嚮導** (`uv run guide`): 導出工具使用說明，或用指定 LLM 依需求回覆建議指令
 - **MCP server** (`uv run mcp-server`): 以 MCP 曝露工具給任何 LLM 平台（stdio + HTTP）
+
+### 停止開發（功能照常）
+
+- `zettel` 的所有用法；`slides` 的 `--pdf`、`--url`、`--from-kb`、`--analyze-first` 與只給主題
+- MCP 的 `generate_zettel`、`zettel-prompt`、`slides-prompt`（指定 `zotero_item` 報錯），以及 `generate_slides` 的非 Zotero 來源
+- CLI 在 stderr 提示一行、MCP 放進 `warnings`（文字集中在 `api/deprecation.py`）；不再為它們修正品質問題，移除另案決定
 
 ### 暫停功能
 
@@ -62,13 +68,16 @@ uv run setup           # 確認 LLM 連線
 ### 核心指令
 
 ```bash
-# 投影片生成
-uv run slides --pdf paper.pdf
-uv run slides --pdf paper.pdf --style modern_academic --detail comprehensive
+# Zotero 閱讀流程（ITEM = item key / zotero://select 連結 / citekey）
+uv run zotero-lit highlights ITEM --note
+uv run slides --zotero ITEM --zotero-note
+uv run slides --from-note NOTEKEY [NOTEKEY ...]
+uv run zotero-lit cards ITEM --profile act
+uv run zotero-lit actions
 
-# Zettel 卡片生成
+# 停止開發（功能照常）
+uv run slides --pdf paper.pdf
 uv run zettel --pdf paper.pdf
-uv run zettel --pdf paper.pdf --slides-file output/slides/paper.md
 
 # 設定檢查
 uv run setup
@@ -168,4 +177,4 @@ output/zettelkasten_notes/
 ---
 
 **版本**: 0.12.0
-**更新日期**: 2026-08-02（文檔收斂至雙語 README + openspec；MCP server、正規 package 化見 openspec/）
+**更新日期**: 2026-12-13（Zotero 優先：zettel 與非 Zotero 來源的 slides 停止開發，見 openspec/changes/zotero-first-reading）

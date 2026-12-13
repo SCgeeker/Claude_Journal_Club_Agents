@@ -19,6 +19,15 @@ class TestBuildUsageGuide:
         # 至少一則範例（--pdf 用法）
         assert "--pdf" in text
 
+    def test_zotero_flow_first_and_zettel_deprecated(self):
+        """zotero-first-reading：先列 Zotero 流程，zettel 標示停止開發"""
+        text = build_usage_guide()
+        zotero = text.index("Zotero 閱讀流程")
+        deprecated = text.index("# 停止開發")
+        assert zotero < deprecated < text.index("uv run zettel")
+        for cmd in ("zotero-lit highlights", "slides --zotero", "slides --from-note", "zotero-lit cards"):
+            assert text.index(cmd) < deprecated
+
     def test_styles_consistent_with_list_options(self):
         from claude_lit.api.providers import list_options
 

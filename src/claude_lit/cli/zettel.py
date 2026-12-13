@@ -21,6 +21,8 @@ except Exception:
 
 
 from claude_lit.api import LitWorkflowError, ZettelRequest, generate_zettel, list_options
+from claude_lit.api import deprecation
+from claude_lit.api.deprecation import print_cli_notice
 from claude_lit.api.progress import ProgressEvent
 from claude_lit.utils.config_loader import load_env_file
 
@@ -83,7 +85,8 @@ def main():
     load_env_file()
 
     parser = argparse.ArgumentParser(
-        description='Zettelkasten 卡片生成工具 - 從論文生成原子化知識卡片',
+        description='（停止開發，功能照常）Zettelkasten 卡片生成工具 - 從論文生成原子化知識卡片。'
+                    '卡片請改由 Zotero 畫線產生：uv run zotero-lit cards ITEM',
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="""
 範例用法：
@@ -149,6 +152,8 @@ def main():
             print(f"   • {key:15s} - {desc}")
         print()
         return 0
+
+    print_cli_notice(deprecation.CLI_ZETTEL)
 
     print("=" * 70)
     print("🗂️  Zettelkasten 卡片生成工具")
