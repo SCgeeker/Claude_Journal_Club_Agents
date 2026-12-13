@@ -10,8 +10,8 @@
 
 - **畫線候選** — 列出值得畫線的原文段落（逐字比對 PDF），存成 Zotero 筆記供閱讀時對照
 - **摘要筆記與簡報檔** — 從 Zotero 書目產生簡報檔，摘要存成該書目的 Zotero 筆記；長論文自動分批整理
-- **筆記轉簡報檔** — 以你自己的 Zotero 筆記為唯一來源產生簡報檔（Markdown 或 PPTX），也可存回 Zotero 筆記；多篇論文的筆記會逐篇涵蓋並比較
-- **畫線轉卡片** — Zotero 畫線與註解 → 每條一張 Markdown 卡片（逐字引文、頁碼、回跳連結），可直接寫進 vault
+- **筆記轉摘要** — 只根據你的 Zotero 筆記（畫線與註解）寫摘要，每個重點附逐字引文與頁碼，對不上筆記的重點自動捨棄；用來確認自己的畫線是否正確呈現論文
+- **畫線轉卡片** — Zotero 畫線與註解 → 每條一張 Markdown 卡片（逐字引文、頁碼、回跳連結），先輸出到專案 `output/` 再複製進 vault；重跑時編號穩定
 - **Zotero 右鍵動作** — 以 Actions & Tags 在 Zotero 內一鍵執行，不必開終端機
 - **MCP server** — 以 Model Context Protocol 曝露工具，任何支援 MCP 的 LLM 平台皆可呼叫（stdio + Streamable HTTP）
 - **多供應商** — Google Gemini / OpenAI / Anthropic / Ollama / NVIDIA NIM
@@ -26,8 +26,8 @@ Zotero 書目（PDF）
   │
   ├─► 閱讀時：在 Zotero reader 畫線、寫筆記（人）
   │
-  └─► 閱讀後：zotero-lit cards       →  Markdown 卡片 → 筆記 App（Obsidian / ProgramVerse）
-              slides --from-note     →  由你的 Zotero 筆記產生簡報檔
+  └─► 閱讀後：zotero-lit notes-summary →  由你的 Zotero 筆記寫摘要（逐字引文，確認畫線）
+              zotero-lit cards       →  Markdown 卡片 → 筆記 App（Obsidian / ProgramVerse）
 ```
 
 卡片來自你親自畫的線與註解；知識管理（搜索、連結、圖譜）由筆記 App 負責。
@@ -48,8 +48,8 @@ uv run setup           # 自動偵測可用供應商，顯示設定建議
 ```bash
 uv run zotero-lit highlights ITEM --note          # 畫線候選，存成 Zotero 筆記
 uv run slides --zotero ITEM --zotero-note         # 簡報檔＋摘要存成 Zotero 筆記
-uv run zotero-lit cards ITEM --profile act        # 畫線 → vault 卡片
-uv run slides --from-note NOTEKEY --format both   # 由自己的 Zotero 筆記產生 Markdown 與 PPTX 簡報檔
+uv run zotero-lit notes-summary NOTEKEY --note    # 由自己的 Zotero 筆記寫摘要（逐字引文），存成 Zotero 筆記
+uv run zotero-lit cards ITEM --profile staging    # 畫線 → 卡片（輸出到 output/zotero_cards/，再複製進 vault）
 uv run zotero-lit actions                         # 產生 Zotero 右鍵動作匯入檔
 ```
 
@@ -75,10 +75,13 @@ uv run zotero-lit actions                         # 產生 Zotero 右鍵動作�
 | `uv run guide` | 輸出工具使用說明（可貼給任何 LLM） |
 | `uv run guide "需求" --provider X` | 用指定 LLM 依"需求"回覆建議的 CLI 指令 |
 | `uv run slides --zotero ITEM --zotero-note` | PDF 直接取自 Zotero，產生簡報檔，摘要存成該書目的 Zotero 筆記 |
-| `uv run slides --from-note NOTE... [--zotero-note]` | 以一則或多則 Zotero 筆記為唯一來源產生簡報檔（不讀 PDF）；`--zotero-note` 也存成 Zotero 筆記 |
+| `uv run zotero-lit notes-summary NOTE... [--note]` | 筆記轉摘要：只根據 Zotero 筆記，每個重點附逐字引文與頁碼；`--note` 存成 Zotero 筆記 |
+| `uv run slides --from-note NOTE... [--zotero-note]` | 以 Zotero 筆記產生簡報檔（不讀 PDF）；內容可能超出筆記，每次都會提醒 |
 | `uv run zotero-lit highlights ITEM --note` | 畫線候選提示（逐字比對 PDF），存成 Zotero 筆記供 reader 對照 |
 | `uv run zotero-lit cards ITEM --out <vault 暫存區>` | 由 Zotero reader 的畫線與筆記生成 Markdown 卡片 |
+| `uv run zotero-lit cards ITEM... --profile staging` | ACT 格式卡片輸出到專案 `output/zotero_cards/{citekey}/`（右鍵動作預設） |
 | `uv run zotero-lit cards ITEM... --profile act` | 卡片直接寫進 vault 的 ACT 結構（`{citekey}/{citekey}.md` + `cards/`） |
+| `uv run zotero-lit import-numbers DIR` | 從既有卡片資料夾（如 vault 的論文資料夾）匯入卡片編號，唯讀 |
 | `uv run zotero-lit actions` | 產生 Zotero 右鍵動作（Actions & Tags）匯入檔 |
 | `uv run mcp-server` | 啟動 MCP server（stdio；`--transport http` 為 Streamable HTTP） |
 
@@ -92,7 +95,14 @@ uv run zotero-lit actions                         # 產生 Zotero 右鍵動作�
 2. **閱讀時**：在 Zotero reader 畫線，想法寫在標注的 comment。可用顏色區分語意（如黃色＝主張）。
 3. **閱讀後**：`uv run zotero-lit cards ITEM --out <vault 暫存區> --color-label yellow=claim`。每條標注一張卡：逐字引文、頁碼、回跳 reader 的 `zotero://open-pdf` 連結、你的筆記；另有 `{citekey}-index.md` 索引。重跑時已存在的卡片不覆寫（`--force` 才覆寫），Zotero 已刪除的標注只回報不刪檔。重跑 `--zotero-note` / `--note` 時，上次生成且沒被你編輯過的筆記會直接覆寫；編輯過就另建新筆記。
 
-4. **整理後**：`uv run slides --from-note NOTE [NOTE ...]` 以你在 Zotero 寫的筆記為唯一來源產生簡報檔（依指定順序合併，保留標題、條列與數學式）。筆記來自多篇論文時，每篇以出處標題（作者、年份、題名）分段，簡報會逐篇涵蓋並比較。加 `--zotero-note` 時也存成第一個有書目的來源筆記所屬書目的子筆記（標籤 `claude-lit/notes-slides`；不修改來源筆記、不覆寫摘要筆記；來源相同且未編修才覆寫）。來源若是本工具產生、尚未編修的筆記（摘要、畫線候選、筆記轉簡報）會提醒先編修，筆記中的圖片無法讀取也會提醒。個別 PDF 畫線請先用 Zotero 的「從注釋新增筆記」做成筆記。
+4. **整理後**：先用 Zotero 的「從注釋新增筆記」把畫線做成筆記，再執行 `uv run zotero-lit notes-summary NOTE [NOTE ...] --note`（筆記轉摘要），確認自己的畫線是否正確呈現論文：
+   - 只根據選取的筆記，不讀 PDF。重點數隨畫線多寡；每個重點分開列出轉述、畫線引文（附頁碼，跨篇附出處）與「我的註解」（你寫在畫線旁的文字，原樣附上、不經模型）。你自己寫的段落也算摘錄，沒有引用就不標頁碼。
+   - 每段引文都逐字比對來源筆記（容許 PDF 的空白與換行連字差異，並換成筆記原文）；對不上的重點直接捨棄，警告註明數量；全部對不上時報錯，不寫任何檔案或筆記。
+   - 沒畫線的部分（如研究方法）只以短詞列在「尚未畫線」，提醒回頭閱讀，不會補寫內容。多篇論文時依論文分段，另有「比較」，每項比較註明依據哪些重點。
+   - 輸出 Markdown 到 `output/notes_summary/`；加 `--note` 時存成第一個有書目的來源筆記所屬書目的子筆記「摘要（由筆記產生）」（標籤 `claude-lit/notes-slides`；不修改來源筆記、不覆寫摘要筆記；來源相同且未編修才覆寫）。
+   - 來源若是本工具產生、尚未編修的筆記會提醒先編修；筆記中的圖片無法讀取也會提醒。
+
+   `uv run slides --from-note NOTE [NOTE ...] [--zotero-note]` 仍可由筆記產生簡報檔，但簡報模板會讓模型補寫筆記沒有的內容（2026-12-13 實測曾把結論的條件對調），每次執行都會提醒，請對照筆記檢查。
 
 **簡報格式**：`slides` 預設 `comprehensive`（每張 6–8 個重點；可用 `--detail` 調低），最後一張是內容（結論或研究限制），不加 Q&A、致謝、提問等結尾頁。
 
@@ -102,12 +112,20 @@ PDF 抽取依頁面幾何判斷版面：支援單欄、雙欄、三欄，標題�
 
 設定：Zotero 設定 → 進階 → 勾選「允許此電腦上的其他應用程式與 Zotero 通訊」。寫入筆記需金鑰：Zotero 10+ 執行 `uv run zotero-lit auth`，舊版填 `ZOTERO_API_KEY` + `ZOTERO_LIBRARY_ID`（見 `.env.example`）。citekey 依序取 Zotero 原生欄位 → Extra 的 `Citation Key:` → Better BibTeX → `Author-Year`。卡片與索引模板在 `templates/markdown/zotero_annotation_*.jinja2`，可依 vault 格式改寫。
 
+**卡片輸出與編號**：`--profile staging`（右鍵動作預設）把 ACT 格式的卡片輸出到專案 `output/zotero_cards/{citekey}/`（`{citekey}.md` 主筆記 + `cards/{citekey}-NNN.md`），不需設定 vault 路徑，再由你把**新卡**複製進 vault；vault 中已編修的主筆記只需更新卡片清單區，不要整檔覆蓋。編號記在不隨卡片資料夾搬走的編號紀錄（`~/.claude_lit/card_numbers/{item_key}.json`，可用 `CLAUDE_LIT_STATE_DIR` 改位置），含每張卡的標題、引文與頁碼：
+- 輸出資料夾清空或搬走後重跑，已交付的卡片不會重建（結果的「已交付」），新畫線接在最大編號之後；主筆記清單仍列出全部卡片。
+- `--force` 以原編號重新輸出全部卡片；卡片或畫線刪除後，編號不重用。
+- vault 中已有的論文（例如先前用 `--profile act` 寫入的 `Guest-2025a/`）可先執行 `uv run zotero-lit import-numbers <論文資料夾>` 匯入既有編號（只讀取，不改檔），之後新畫線從下一號開始。
+
 **vault profile**：`--profile act` 依 `config/vault_profiles.yaml` 把卡片寫進 ProgramVerse 的 ACT 結構（路徑由 `.env` 的 `PROGRAMVERSE_DIR` 決定）：主筆記 `{citekey}/{citekey}.md` 帶 `concept/anno`、`conn`、`geared`、`card_count`，卡片為 `cards/{citekey}-NNN.md`，frontmatter 的 `description` 為逐字引文、`zotero_annotation` 對應 Zotero 標注。重跑只更新主筆記標記區內的卡片清單與 `card_count`，新畫線接在最大編號之後、既有卡片不重新編號，你填的欄位與內文不動。主筆記已存在但不是本工具建立的（沒有標記）時，不寫入任何檔案並回報錯誤。另有 `ideaverse` profile（落在 `+/` 暫存區）。
 
 **在 Zotero 右鍵執行**（[Actions & Tags](https://github.com/windingwind/zotero-actions-tags) 外掛）兩步完成：
 
 1. 在本 repo 執行 `uv run zotero-lit actions`，產生 `output/zotero-actions/claude-lit-actions.yml`（已填好本機專案位置；`uv` 於執行時自動尋找，或以 `--uv` 指定）。
-2. Zotero → 設定 → Actions & Tags → Import 匯入該檔，得到「摘要筆記」「畫線候選」「轉成卡片」（條目與閱讀器）「筆記轉簡報檔」五個右鍵動作。「筆記轉簡報檔」在選取 Zotero 筆記後執行，簡報檔之外也存成 Zotero 筆記，彈窗顯示輸出檔位置；選取範圍含個別 PDF 畫線時 Zotero 不會執行外掛動作，請先「從注釋新增筆記」。
+2. Zotero → 設定 → Actions & Tags → Import 匯入該檔，得到「摘要筆記」「畫線候選」「轉成卡片」（條目與閱讀器）「筆記轉摘要」五個右鍵動作。
+   - 「轉成卡片」預設輸出到專案 `output/zotero_cards/`（`staging`），彈窗顯示輸出資料夾與新卡編號，提醒只複製新卡。要直接寫進 vault，產生匯入檔時加 `--profile act`（需設 `PROGRAMVERSE_DIR`；`--open-obsidian` 只對這類 profile 有效）。
+   - 「筆記轉摘要」在選取 Zotero 筆記後執行（`zotero-lit notes-summary ... --note`），彈窗顯示重點數、捨棄數與 Markdown 位置；選取範圍含個別 PDF 畫線時 Zotero 不會執行外掛動作，請先「從注釋新增筆記」。
+   - **2026-12-13 起「筆記轉簡報檔」改為「筆記轉摘要」、轉成卡片改輸出到 `output/`**：請重新執行 `uv run zotero-lit actions` 並匯入（相同 key 會覆蓋舊版）。
 
 先前手動建立的動作請先刪除，否則選單會重複；專案搬家或更新後重新產生再匯入即可（會覆蓋舊版）。動作透過 `--json`（stdout 只輸出一行結果 JSON）呼叫 CLI。細節、實測清單與疑難排解見 [`scripts/zotero-actions/`](scripts/zotero-actions/README.md)。
 
@@ -123,7 +141,7 @@ uv run mcp-server --transport http --port 8765     # Streamable HTTP（遠端平
 claude mcp add lit-workflow -- uv --directory /path/to/claude_lit_workflow run mcp-server
 ```
 
-提供 7 tools（generate_slides / generate_zettel / zotero_highlight_guide / zotero_annotation_cards / check_setup / list_options / read_output）、6 resources（模板、風格、自訂需求、脫敏設定）、2 prompts（渲染完成的提示詞，皆停止開發）。`generate_slides` 以 `zotero_item`（書目）或 `zotero_notes`（筆記 key 清單）為來源。生成由伺服器端 LLM 完成，API key 只存在伺服器行程、不經協定傳輸；長時生成會發 progress notification（建議 client timeout ≥ 360 秒）。
+提供 8 tools（generate_slides / zotero_notes_summary / generate_zettel / zotero_highlight_guide / zotero_annotation_cards / check_setup / list_options / read_output）、6 resources（模板、風格、自訂需求、脫敏設定）、2 prompts（渲染完成的提示詞，皆停止開發）。`generate_slides` 以 `zotero_item`（書目）或 `zotero_notes`（筆記 key 清單）為來源；`zotero_notes_summary` 只根據筆記寫附逐字引文的摘要。生成由伺服器端 LLM 完成，API key 只存在伺服器行程、不經協定傳輸；長時生成會發 progress notification（建議 client timeout ≥ 360 秒）。
 
 ## 停止開發的功能（仍可使用）
 
@@ -132,7 +150,7 @@ claude mcp add lit-workflow -- uv --directory /path/to/claude_lit_workflow run m
 | 功能 | 改用 |
 |------|------|
 | `uv run zettel`（由模型直接從 PDF / URL / 知識庫產生卡片） | `uv run zotero-lit cards ITEM`（由你的 Zotero 畫線產生） |
-| `uv run slides --pdf` / `--url` / `--from-kb` / `--analyze-first` / 只給主題 | `uv run slides --zotero ITEM` 或 `--from-note NOTE` |
+| `uv run slides --pdf` / `--url` / `--from-kb` / `--analyze-first` / 只給主題 | `uv run slides --zotero ITEM`；自己的筆記用 `uv run zotero-lit notes-summary NOTE` |
 | MCP `generate_zettel`、`zettel-prompt` | `zotero_annotation_cards` |
 | MCP `slides-prompt`（指定 `zotero_item` 會報錯）、`generate_slides` 的 PDF / URL / 主題來源 | `generate_slides` 的 `zotero_item` 或 `zotero_notes` |
 
@@ -195,4 +213,4 @@ MIT License — 見 [LICENSE](LICENSE)。Copyright (c) 2025-2026 Sau-Chin Chen�
 
 ---
 
-**版本**：0.12.0 ｜ **更新**：2026-12-13（Zotero 優先：摘要改用版面感知抽取、長論文分批、筆記轉簡報檔；zettel 與非 Zotero 來源停止開發）
+**版本**：0.12.0 ｜ **更新**：2026-12-13（Zotero 優先：摘要改用版面感知抽取、長論文分批、筆記轉摘要、卡片編號紀錄；zettel 與非 Zotero 來源停止開發）

@@ -10,8 +10,8 @@ A Zotero-first reading workflow toolkit — highlight and comment in the Zotero 
 
 - **Highlight suggestions** — passages worth highlighting (verified verbatim against the PDF), saved as a Zotero note to consult while reading
 - **Summary notes and slide decks** — build a deck from a Zotero item and save the summary as a Zotero note on it; long papers are processed in batches
-- **Notes to slides** — build a deck (Markdown or PPTX) with your own Zotero notes as the only source, optionally saved back as a Zotero note; notes from several papers are each covered and compared
-- **Highlights to cards** — Zotero highlights and comments → one Markdown card each (verbatim quote, page, link back), written straight into your vault
+- **Notes to summary** — summarize only what your Zotero notes (highlights and comments) say; every point carries a verbatim quote and page, and points whose quotes are not in your notes are dropped. Use it to check that your highlights represent the paper correctly
+- **Highlights to cards** — Zotero highlights and comments → one Markdown card each (verbatim quote, page, link back), written to the project's `output/` and then copied into your vault; numbering stays stable across re-runs
 - **Zotero right-click actions** — run everything from inside Zotero via Actions & Tags, no terminal needed
 - **MCP server** — exposes the tools over the Model Context Protocol; any MCP-capable LLM platform can call it (stdio + Streamable HTTP)
 - **Multi-provider** — Google Gemini / OpenAI / Anthropic / Ollama / NVIDIA NIM
@@ -26,8 +26,8 @@ Zotero item (PDF)
   │
   ├─► while reading:  highlight and comment in the Zotero reader (you)
   │
-  └─► after reading:  zotero-lit cards       →  Markdown cards → note app (Obsidian / ProgramVerse)
-                      slides --from-note     →  slide deck from your Zotero notes
+  └─► after reading:  zotero-lit notes-summary →  summary of your Zotero notes (verbatim quotes)
+                      zotero-lit cards       →  Markdown cards → note app (Obsidian / ProgramVerse)
 ```
 
 Cards come from the passages you highlighted and the comments you wrote; knowledge management (search, links, graphs) is handled by the note app.
@@ -48,8 +48,8 @@ Usage (`ITEM` is a Zotero item key, a `zotero://select` link or a citekey):
 ```bash
 uv run zotero-lit highlights ITEM --note          # highlight suggestions, saved as a Zotero note
 uv run slides --zotero ITEM --zotero-note         # slide deck + summary saved as a Zotero note
-uv run zotero-lit cards ITEM --profile act        # highlights → vault cards
-uv run slides --from-note NOTEKEY --format both   # Markdown and PPTX decks from your own Zotero note
+uv run zotero-lit notes-summary NOTEKEY --note    # summary of your own Zotero note (verbatim quotes), saved as a Zotero note
+uv run zotero-lit cards ITEM --profile staging    # highlights → cards in output/zotero_cards/, then copy into your vault
 uv run zotero-lit actions                         # generate the Zotero right-click actions import file
 ```
 
@@ -75,10 +75,13 @@ Put any provider's API key in `.env`:
 | `uv run guide` | Print the tool usage guide (paste into any LLM) |
 | `uv run guide "request" --provider X` | Have a chosen LLM reply with the CLI command for your "request" |
 | `uv run slides --zotero ITEM --zotero-note` | Take the PDF from Zotero, build a deck and save the summary as a Zotero note on that item |
-| `uv run slides --from-note NOTE... [--zotero-note]` | Build a deck from one or more Zotero notes only (no PDF); `--zotero-note` also saves it as a Zotero note |
+| `uv run zotero-lit notes-summary NOTE... [--note]` | Notes to summary: based only on your Zotero notes, every point with a verbatim quote and page; `--note` saves it as a Zotero note |
+| `uv run slides --from-note NOTE... [--zotero-note]` | Build a deck from Zotero notes (no PDF); the deck may go beyond your notes, and every run warns about it |
 | `uv run zotero-lit highlights ITEM --note` | Highlight suggestions (verified verbatim against the PDF), saved as a Zotero note for the reader |
 | `uv run zotero-lit cards ITEM --out <vault inbox>` | Turn your Zotero reader highlights and comments into Markdown cards |
+| `uv run zotero-lit cards ITEM... --profile staging` | ACT-format cards in the project's `output/zotero_cards/{citekey}/` (default for the right-click action) |
 | `uv run zotero-lit cards ITEM... --profile act` | Write cards straight into the vault's ACT layout (`{citekey}/{citekey}.md` + `cards/`) |
+| `uv run zotero-lit import-numbers DIR` | Import card numbers from an existing card folder (e.g. a paper folder in your vault), read-only |
 | `uv run zotero-lit actions` | Generate the import file for Zotero right-click actions (Actions & Tags) |
 | `uv run mcp-server` | Start the MCP server (stdio; `--transport http` for Streamable HTTP) |
 
@@ -92,7 +95,14 @@ Highlight and comment in the Zotero reader first, then turn the annotations into
 2. **While reading**: highlight in the Zotero reader and write your thoughts in the annotation comment. Colors can carry meaning (e.g. yellow = claim).
 3. **After reading**: `uv run zotero-lit cards ITEM --out <vault inbox> --color-label yellow=claim`. One card per annotation: verbatim quote, page, a `zotero://open-pdf` link back to the reader, and your comment, plus a `{citekey}-index.md`. Re-runs keep existing cards (`--force` overwrites); cards whose annotation was deleted in Zotero are reported, not deleted. Re-running `--zotero-note` / `--note` overwrites the previous generated note only if you have not edited it; otherwise a new note is created.
 
-4. **After note-taking**: `uv run slides --from-note NOTE [NOTE ...]` builds a deck from the notes you wrote in Zotero (merged in the given order, keeping headings, lists and math). Notes from several papers are grouped under a source heading (author, year, title), and the deck covers and compares every paper. With `--zotero-note` the deck is also saved as a child note of the first source note's parent item (tag `claude-lit/notes-slides`; source notes are never modified and summary notes never overwritten; it overwrites its own earlier note only for the same sources and if unedited). It warns if a source note was generated by this tool and not yet edited, or if a note holds images it cannot read. To use individual PDF highlights, first turn them into a note with Zotero's "Add Note from Annotations".
+4. **After note-taking**: first turn your highlights into a note with Zotero's "Add Note from Annotations", then run `uv run zotero-lit notes-summary NOTE [NOTE ...] --note` (notes to summary) to check whether your highlights represent the paper correctly:
+   - Only the selected notes are used; the PDF is not read. The number of points follows how much you highlighted; each point lists a paraphrase, the highlighted quote (with page, plus source across papers) and "my comment" (what you wrote next to the highlight, copied as is, never passed through the model). Paragraphs you wrote yourself count as excerpts; they get a page only if they cite one.
+   - Every quote is checked verbatim against the source notes (PDF spacing and hyphenation differences are tolerated and replaced with the note's text); points whose quotes cannot be found are dropped and counted in the warnings; if all are dropped it stops with an error and writes nothing.
+   - Parts you did not highlight (e.g. methods) are only listed as short terms under "not yet highlighted", never filled in. With several papers, points are grouped by paper and a "comparison" section names the points each comparison relies on.
+   - Markdown goes to `output/notes_summary/`; with `--note` it is also saved as a child note "摘要（由筆記產生）" of the first source note's parent item (tag `claude-lit/notes-slides`; source notes are never modified and summary notes never overwritten; it overwrites its own earlier note only for the same sources and if unedited).
+   - It warns if a source note was generated by this tool and not yet edited, or holds images it cannot read.
+
+   `uv run slides --from-note NOTE [NOTE ...] [--zotero-note]` still builds a deck from notes, but the slide template makes the model fill in content your notes do not have (a 2026-12-13 test swapped the conditions of a paper's conclusion); every run warns about this, so check the deck against your notes.
 
 **Deck format**: `slides` defaults to `comprehensive` (6–8 points per slide; lower it with `--detail`), and the last slide is content (conclusion or limitations), with no Q&A, thank-you or discussion-question pages.
 
@@ -102,12 +112,20 @@ PDF extraction infers the layout from page geometry: single, two and three colum
 
 Setup: Zotero Settings → Advanced → enable "Allow other applications on this computer to communicate with Zotero". Writing notes needs a key: on Zotero 10+ run `uv run zotero-lit auth`; on older versions set `ZOTERO_API_KEY` + `ZOTERO_LIBRARY_ID` (see `.env.example`). Citekey order: Zotero's native field → `Citation Key:` in Extra → Better BibTeX → `Author-Year`. Card and index templates live in `templates/markdown/zotero_annotation_*.jinja2`.
 
+**Card output and numbering**: `--profile staging` (the right-click default) writes ACT-format cards to the project's `output/zotero_cards/{citekey}/` (`{citekey}.md` main note + `cards/{citekey}-NNN.md`) without any vault path; you then copy the **new** cards into your vault. If you have edited the main note in your vault, update only its card list section rather than overwriting the file. Numbers are kept in a numbering record that does not move with the card folder (`~/.claude_lit/card_numbers/{item_key}.json`, relocatable with `CLAUDE_LIT_STATE_DIR`), holding each card's title, quote and page:
+- After the output folder is emptied or moved, re-runs do not recreate delivered cards (reported as "delivered"); new highlights get the next number, and the main note still lists every card.
+- `--force` re-outputs all cards with their original numbers; numbers of deleted cards or highlights are never reused.
+- For papers already in your vault (e.g. `Guest-2025a/` written earlier with `--profile act`), run `uv run zotero-lit import-numbers <paper folder>` once to import their numbers (read-only); new highlights then continue from the next number.
+
 **Vault profiles**: `--profile act` uses `config/vault_profiles.yaml` to write cards into ProgramVerse's ACT layout (path from `PROGRAMVERSE_DIR` in `.env`): a main note `{citekey}/{citekey}.md` with `concept/anno`, `conn`, `geared` and `card_count`, and cards named `cards/{citekey}-NNN.md` whose frontmatter holds the verbatim quote as `description` and the Zotero annotation key as `zotero_annotation`. Re-runs update only the card list between markers and `card_count`; new highlights get the next number and existing cards are never renumbered; fields and text you wrote stay untouched. If the main note already exists but was not created by this tool (no markers), nothing is written and an error is reported. An `ideaverse` profile writes to the `+/` inbox.
 
 **Run from a Zotero right-click** ([Actions & Tags](https://github.com/windingwind/zotero-actions-tags) plugin) in two steps:
 
 1. In this repo, run `uv run zotero-lit actions`. It writes `output/zotero-actions/claude-lit-actions.yml` with this machine's project location filled in (`uv` is found at run time, or set it with `--uv`).
-2. In Zotero → Settings → Actions & Tags, click Import and pick that file. You get five right-click actions: summary note, highlight candidates, cards (item menu and reader menu), and notes to slides. Run "notes to slides" with Zotero notes selected; it also saves the deck as a Zotero note and the popup shows where the file was written. If the selection includes individual PDF highlights, Zotero does not run plugin actions at all; use "Add Note from Annotations" first.
+2. In Zotero → Settings → Actions & Tags, click Import and pick that file. You get five right-click actions: summary note, highlight candidates, cards (item menu and reader menu), and notes to summary.
+   - "Cards" writes to the project's `output/zotero_cards/` by default (`staging`); the popup shows the output folder and the new card numbers, and reminds you to copy only the new cards. To write straight into the vault, generate the import file with `--profile act` (needs `PROGRAMVERSE_DIR`; `--open-obsidian` only works with such profiles).
+   - Run "notes to summary" with Zotero notes selected (`zotero-lit notes-summary ... --note`); the popup shows the number of points, how many were dropped, and where the Markdown was written. If the selection includes individual PDF highlights, Zotero does not run plugin actions at all; use "Add Note from Annotations" first.
+   - **As of 2026-12-13 "notes to slides" became "notes to summary" and cards go to `output/`**: run `uv run zotero-lit actions` again and re-import (same keys replace the old actions).
 
 Delete any actions you created by hand first, or the menu shows duplicates. After moving or updating the project, regenerate and import again; the fixed keys overwrite the old actions. The actions call the CLI with `--json` (stdout is a single line of JSON). Details, test checklist and troubleshooting: [`scripts/zotero-actions/`](scripts/zotero-actions/README.md).
 
@@ -123,7 +141,7 @@ uv run mcp-server --transport http --port 8765     # Streamable HTTP (remote pla
 claude mcp add lit-workflow -- uv --directory /path/to/claude_lit_workflow run mcp-server
 ```
 
-Provides 7 tools (generate_slides / generate_zettel / zotero_highlight_guide / zotero_annotation_cards / check_setup / list_options / read_output), 6 resources (templates, styles, custom requirements, sanitized settings), and 2 prompts (fully rendered prompts, both no longer developed). `generate_slides` takes `zotero_item` (an item) or `zotero_notes` (a list of note keys) as its source. Generation runs on the server-side LLM; the API key stays in the server process and is never sent over the protocol. Long-running generation emits progress notifications (set client tool timeout ≥ 360s).
+Provides 8 tools (generate_slides / zotero_notes_summary / generate_zettel / zotero_highlight_guide / zotero_annotation_cards / check_setup / list_options / read_output), 6 resources (templates, styles, custom requirements, sanitized settings), and 2 prompts (fully rendered prompts, both no longer developed). `generate_slides` takes `zotero_item` (an item) or `zotero_notes` (a list of note keys) as its source; `zotero_notes_summary` writes a summary with verbatim quotes from notes only. Generation runs on the server-side LLM; the API key stays in the server process and is never sent over the protocol. Long-running generation emits progress notifications (set client tool timeout ≥ 360s).
 
 ## No longer developed (still available)
 
@@ -132,7 +150,7 @@ With Zotero as the starting point for reading and note-taking, the features belo
 | Feature | Use instead |
 |---------|-------------|
 | `uv run zettel` (model-generated cards from PDF / URL / knowledge base) | `uv run zotero-lit cards ITEM` (cards from your Zotero highlights) |
-| `uv run slides --pdf` / `--url` / `--from-kb` / `--analyze-first` / topic only | `uv run slides --zotero ITEM` or `--from-note NOTE` |
+| `uv run slides --pdf` / `--url` / `--from-kb` / `--analyze-first` / topic only | `uv run slides --zotero ITEM`, or `uv run zotero-lit notes-summary NOTE` for your notes |
 | MCP `generate_zettel`, `zettel-prompt` | `zotero_annotation_cards` |
 | MCP `slides-prompt` (errors on `zotero_item`), `generate_slides` with PDF / URL / topic | `generate_slides` with `zotero_item` or `zotero_notes` |
 
@@ -195,4 +213,4 @@ MIT License — see [LICENSE](LICENSE). Copyright (c) 2025-2026 Sau-Chin Chen.
 
 ---
 
-**Version**: 0.12.0 ｜ **Updated**: 2026-12-13 (Zotero first: layout-aware summaries, batched long papers, notes to slides; zettel and non-Zotero sources no longer developed)
+**Version**: 0.12.0 ｜ **Updated**: 2026-12-13 (Zotero first: layout-aware summaries, batched long papers, notes to summary, card numbering records; zettel and non-Zotero sources no longer developed)

@@ -35,9 +35,19 @@
 - [x] 4c.6 筆記轉簡報存成 Zotero 筆記（`claude-lit/notes-slides`，CLI `--zotero-note` 可選、右鍵動作預設）
 - [ ] 4c.7 重新匯入右鍵動作（動作參數已變）
 
+## 4d. Zotero 第二輪實測（PR #9 留言）
+- [x] 4d.1 筆記轉摘要：`api/notes_summary.py`（摘錄解析、專用提示詞 `notes_summary_template.jinja2`、引文逐字比對、捨棄與全數捨棄報錯、我的註解由程式附上、比較依據、尚未畫線只收短詞）
+- [x] 4d.2 CLI `zotero-lit notes-summary`、MCP `zotero_notes_summary`；Markdown 存到 `output/notes_summary/`，`--note` 存成 Zotero 筆記「摘要（由筆記產生）」
+- [x] 4d.3 右鍵動作改名「筆記轉摘要」並改走新流程（key、標籤不變）；`slides --from-note` 每次提醒內容可能超出筆記
+- [x] 4d.4 卡片編號紀錄（`api/card_numbers.py`）：不隨資料夾搬走、只增不減、已交付不重建、`--force` 以原編號重出；主筆記清單由紀錄產生
+- [x] 4d.5 `staging` profile 與 `zotero-lit actions` 預設；彈窗顯示輸出資料夾、新卡編號、複製提醒；`--open-obsidian` 對 staging 忽略並說明
+- [x] 4d.6 `zotero-lit import-numbers DIR`：從既有資料夾匯入編號（唯讀）
+- [x] 4d.7 測試：錯誤或不存在的引文被捨棄；少量畫線不產生未畫線段落；搬走輸出資料夾後重跑只產生新卡；匯入後新畫線接續編號
+
 ## 5. 本機驗收（維護者）
 - [ ] 5.1 雙欄、單欄論文各一篇：比較新舊摘要筆記，確認涵蓋討論與結論
 - [ ] 5.2 一篇超過 120,000 字元的論文：批次處理的摘要涵蓋前、中、後段
 - [ ] 5.3 從 Zotero 書目與筆記各產生 Markdown、PPTX 簡報檔
-- [ ] 5.4 重新匯入右鍵動作；在 Zotero 選取筆記執行「筆記轉簡報檔」；掃描檔與未定稿的彈窗訊息
+- [ ] 5.4 重新匯入右鍵動作；在 Zotero 選取筆記執行「筆記轉摘要」（Bocanegra-2022 的條件與結果對應正確）；掃描檔與未定稿的彈窗訊息
+- [ ] 5.6 轉成卡片（staging）：複製新卡到 vault、清空 output 後新增畫線重跑，只產生新卡且編號接續；以 `import-numbers` 匯入 vault 既有論文（如 Guest-2025a）後再轉成卡片
 - [ ] 5.5 archive

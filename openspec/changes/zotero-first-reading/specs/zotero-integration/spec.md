@@ -3,7 +3,7 @@
 ## MODIFIED Requirements
 
 ### Requirement: 產生右鍵動作匯入檔
-`zotero-lit actions` MUST 產生 Actions & Tags 可匯入的 YAML，含摘要筆記、畫線候選、條目轉成卡片、閱讀器轉成卡片、筆記轉簡報檔五個動作，並填好本機的專案位置。每個動作 MUST 有選單標籤與正確的選單位置，且 MUST NOT 設定快捷鍵。動作的 key MUST 固定，使重新匯入時覆蓋舊版而不重複。預設輸出位置 MUST 不進版控。
+`zotero-lit actions` MUST 產生 Actions & Tags 可匯入的 YAML，含摘要筆記、畫線候選、條目轉成卡片、閱讀器轉成卡片、筆記轉摘要五個動作，並填好本機的專案位置。每個動作 MUST 有選單標籤與正確的選單位置，且 MUST NOT 設定快捷鍵。動作的 key MUST 固定，使重新匯入時覆蓋舊版而不重複（筆記轉摘要沿用舊「筆記轉簡報檔」的 key `claude-lit-notes-slides`）。預設輸出位置 MUST 不進版控。「轉成卡片」MUST 預設使用 `staging` profile（輸出到專案 `output/`，不需設定 vault 路徑）；`--profile` 可改用 `act` 等直接寫進 vault 的 profile。`--open-obsidian` 搭配輸出在暫存區的 profile 時 MUST 忽略並在結果中說明。
 
 #### Scenario: 產生匯入檔
 - **WHEN** 在專案目錄執行 `zotero-lit actions`
@@ -17,9 +17,17 @@
 - **WHEN** 專案位置或 `uv` 路徑含空白、中文或反斜線
 - **THEN** 產生的 YAML 可正確解析，腳本語法正確，且路徑與原值相同
 
-#### Scenario: 選取筆記執行筆記轉簡報檔
-- **WHEN** 在 Zotero 選取一則或多則筆記並執行「筆記轉簡報檔」
-- **THEN** 以這些筆記產生簡報檔並存成 Zotero 筆記（`--zotero-note`），彈窗顯示輸出檔位置與警告
+#### Scenario: 選取筆記執行筆記轉摘要
+- **WHEN** 在 Zotero 選取一則或多則筆記並執行「claude-lit：筆記轉摘要」
+- **THEN** 執行 `zotero-lit notes-summary NOTE... --note --json`，彈窗顯示重點數、捨棄數、Markdown 檔位置與警告
+
+#### Scenario: 轉成卡片的彈窗
+- **WHEN** 以 `staging` profile 轉成卡片，新增 012–014 三張卡
+- **THEN** 彈窗顯示輸出資料夾、新卡編號 012–014，並提醒只把新卡複製到 vault、已編修的主筆記只更新卡片清單區
+
+#### Scenario: 暫存區搭配開啟 Obsidian
+- **WHEN** 執行 `zotero-lit actions --open-obsidian` 而未改 profile
+- **THEN** 產生的動作不開啟 Obsidian，結果的警告說明原因與改用 `--profile act` 的方式
 
 #### Scenario: 選取範圍含 PDF 畫線
 - **WHEN** 腳本收到的選取含 PDF 畫線
@@ -30,5 +38,75 @@
 - **THEN** `output/logs/zotero-actions.log` 記錄輸出檔、Zotero 筆記 key 與警告數
 
 #### Scenario: 選取的不是筆記
-- **WHEN** 選取書目而不是筆記時執行「筆記轉簡報檔」
+- **WHEN** 選取書目而不是筆記時執行「筆記轉摘要」
 - **THEN** 彈窗說明請選取筆記，不執行
+
+### Requirement: profile 卡片編號
+profile 輸出的卡片檔名 MUST 為 `{citekey}-NNN.md`（至少三位數的連續編號），並在 frontmatter 以 `zotero_annotation` 記錄對應的標注 key。新標注 MUST 依閱讀順序接在曾用過的最大編號之後；編號 MUST NOT 重用（卡片或標注刪除後亦同）；既有卡片 MUST NOT 重新編號，未加 `force` 時 MUST NOT 覆寫。結果 MUST 以 `new_cards` 列出本次新編號的卡片。
+
+#### Scenario: 新畫線接在最後
+- **WHEN** 已有 `-001`、`-002` 兩張卡，之後在論文開頭新增一條畫線再重跑
+- **THEN** 新卡為 `-003`，`-001`、`-002` 的檔名與內容不變
+
+#### Scenario: 刪除過的編號
+- **WHEN** 003 的畫線在 Zotero 刪除後又新增一條畫線
+- **THEN** 新卡為 `-004`，003 列為孤兒
+
+## ADDED Requirements
+
+### Requirement: 卡片編號紀錄
+標注 key 與編號的對應 MUST 記在不隨卡片資料夾搬走的編號紀錄（每篇書目一檔，以 item key 命名，位於 `CLAUDE_LIT_STATE_DIR` 或使用者資料夾的 `.claude_lit/card_numbers/`），含每張卡的編號、標題、引文與頁碼。重跑時輸出資料夾中帶 `zotero_annotation` 的卡片 MUST 先併入紀錄，紀錄已有的標注以紀錄為準。主筆記的卡片清單與 `card_count` MUST 涵蓋紀錄中的全部卡片。
+
+#### Scenario: 先前直接寫進 vault 的卡片
+- **WHEN** 卡片資料夾已有本工具先前產生的 001–002，紀錄檔不存在
+- **THEN** 兩張卡併入紀錄，新畫線為 `-003`
+
+### Requirement: 已交付的卡片不重建
+已編號、但卡片不在輸出資料夾者 MUST NOT 重建，計入 `delivered`；`force` 時 MUST 以原編號重新輸出。
+
+#### Scenario: 輸出資料夾搬走後重跑
+- **WHEN** 卡片已輸出 001–002，人把整個輸出資料夾搬進 vault，之後新增一條畫線再重跑
+- **THEN** 只產生 `-003`；001–002 不重建（`delivered` 為 2）；主筆記清單仍列出 001–003
+
+#### Scenario: 強制重新輸出
+- **WHEN** 輸出資料夾已清空，以 `force` 重跑
+- **THEN** 以原編號重新輸出全部卡片，`new_cards` 為空
+
+### Requirement: 暫存輸出 profile
+套件 MUST 內建 `staging` profile：輸出到相對於專案的 `output/zotero_cards/{citekey}/`，主筆記與卡片格式同 `act`，不需任何環境變數；結果的 `staging` MUST 為真，`open_uri` MUST 為空。
+
+#### Scenario: 不設 vault 路徑
+- **WHEN** 未設定 `PROGRAMVERSE_DIR`，以 `staging` 轉成卡片
+- **THEN** 主筆記寫在 `output/zotero_cards/{citekey}/{citekey}.md`，卡片在其 `cards/`
+
+### Requirement: 匯入既有卡片編號
+`zotero-lit import-numbers DIR [--item KEY]` MUST 讀取論文資料夾（與其 `cards/`）中檔名為 `{citekey}-NNN.md`、frontmatter 帶 `zotero_annotation` 的卡片，把標注與編號併入編號紀錄；MUST NOT 修改該資料夾內任何檔案。未指定 `--item` 時 MUST 取卡片的 `zotero_item`，不唯一時 MUST 報錯。與紀錄衝突的卡片 MUST 不併入並列出。
+
+#### Scenario: 從 vault 匯入後接續編號
+- **WHEN** vault 的論文資料夾有 005、007 兩張卡，匯入後新增一條畫線再以 `staging` 轉成卡片
+- **THEN** 資料夾內檔案不變；新卡為 `-008`，主筆記清單列出 005、007、008
+
+### Requirement: 筆記轉摘要的來源與格式
+`zotero-lit notes-summary NOTE... [--note]`（MCP `zotero_notes_summary`）MUST 只根據選取的 Zotero 筆記寫摘要，不讀 PDF。摘錄為畫線引文（頁碼取自 `pageLabel` 或引用）與讀者自己寫的段落（有引用才標頁碼）；標題不算摘錄。重點數 MUST 隨摘錄多寡，不受簡報設定影響；每個重點 MUST 分開呈現轉述、引文（附頁碼，跨篇附出處）與「我的註解」（由程式原樣附上，不經模型）。
+
+#### Scenario: 只有兩條畫線
+- **WHEN** 筆記只有兩條畫線
+- **THEN** 摘要只有根據這兩條的重點，研究方法等未畫線的部分只以短詞列在「尚未畫線」，沒有比較區塊
+
+### Requirement: 摘要引文逐字比對
+每段引文 MUST 以 grounding checker 比對來源摘錄，容許空白、換行連字與引號差異，並以來源原文取代模型版本。沒有任何引文對得上的重點 MUST 捨棄並在 `dropped` 與 `warnings` 註明數量；全數捨棄或輸出達模型上限時 MUST 報錯，不寫檔也不寫筆記。提示詞 MUST 要求保留條件與結果的對應、引文緊鄰轉述。
+
+#### Scenario: 引文對不上
+- **WHEN** 模型的某個重點引文不在任何來源筆記中（含把條件與結果對調後改寫的引文）
+- **THEN** 該重點不出現在摘要，`dropped` 為 1，`warnings` 註明
+
+#### Scenario: 引文只差 PDF 空白
+- **WHEN** 模型的引文與摘錄只差換行連字與多餘空白
+- **THEN** 保留該重點，引文換成摘錄中的原文
+
+### Requirement: 摘要的比較與輸出
+多篇論文時 MUST 依論文分段並有「比較」，每項比較 MUST 註明依據的重點，依據被捨棄時 MUST 一併捨棄。MUST 寫出 Markdown 檔（預設 `output/notes_summary/`）；`--note` 時 MUST 存成第一個有書目的來源筆記所屬書目的子筆記，標題「摘要（由筆記產生）」，標籤沿用 `claude-lit/notes-slides`，MUST NOT 修改來源筆記。
+
+#### Scenario: 比較的依據被捨棄
+- **WHEN** 兩篇論文的摘要中，一項比較依據的重點因引文對不上而捨棄
+- **THEN** 該比較不出現，`warnings` 註明

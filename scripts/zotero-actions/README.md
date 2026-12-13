@@ -8,22 +8,24 @@
 | --- | --- | --- |
 | claude-lit：摘要筆記 | 條目右鍵 | 簡報摘要存成書目的 Zotero 子筆記（多選時逐篇處理） |
 | claude-lit：畫線候選 | 條目右鍵 | 畫線候選存成子筆記（多選時逐篇處理） |
-| claude-lit：轉成卡片 | 條目右鍵（可多選） | 畫線與筆記 → vault 卡片（預設 `act` profile） |
+| claude-lit：轉成卡片 | 條目右鍵（可多選） | 畫線與筆記 → ACT 格式卡片，預設輸出到專案 `output/zotero_cards/{citekey}/`（`staging` profile）；彈窗顯示輸出資料夾與新卡編號 |
 | claude-lit：轉成卡片 | PDF 閱讀器右鍵 | 同上，對目前開啟的 PDF |
-| claude-lit：筆記轉簡報檔 | 條目右鍵（選取筆記，可多選） | 以選取的 Zotero 筆記為唯一來源產生簡報檔，並存成第一個有書目的筆記所屬書目的子筆記（標籤 `claude-lit/notes-slides`，不覆寫摘要筆記與來源筆記）；彈窗顯示輸出檔位置 |
+| claude-lit：筆記轉摘要 | 條目右鍵（選取筆記，可多選） | 只根據選取的 Zotero 筆記寫摘要（每個重點附逐字引文與頁碼，對不上筆記的重點捨棄），存成第一個有書目的筆記所屬書目的子筆記「摘要（由筆記產生）」（標籤 `claude-lit/notes-slides`，不覆寫摘要筆記與來源筆記），Markdown 存到 `output/notes_summary/`；彈窗顯示重點數、捨棄數與檔案位置 |
 
 > **個別 PDF 畫線不能直接執行**：選取範圍含 PDF 畫線（annotation）時，Zotero 10 不會建立外掛的右鍵選單，動作不會執行、也不會留下紀錄。請先選取畫線，用 Zotero 的「從注釋新增筆記」（Add Note from Annotations）做成筆記，再選該筆記執行。
 >
-> **2026-12-13 起「筆記轉簡報檔」的參數改變（加上 `--zotero-note`）**：請重新執行 `uv run zotero-lit actions` 並匯入。
+> **2026-12-13 起「筆記轉簡報檔」改為「筆記轉摘要」（`zotero-lit notes-summary`），「轉成卡片」預設改輸出到專案 `output/`**：請重新執行 `uv run zotero-lit actions` 並匯入（相同 key 會覆蓋舊版）。
+>
+> **轉成卡片的編號**：編號記在 `~/.claude_lit/card_numbers/{item_key}.json`，不隨輸出資料夾搬走。把新卡複製進 vault 後可清空 `output/zotero_cards/`；重跑時已交付的卡片不重建（彈窗「已交付 N」），新畫線接續編號。vault 已編修的主筆記只更新卡片清單區，不要整檔覆蓋。vault 裡已有的論文先跑一次 `uv run zotero-lit import-numbers <論文資料夾>` 匯入編號（唯讀）。要直接寫進 vault，產生匯入檔時加 `--profile act`（`--open-obsidian` 只對這類 profile 有效）。
 >
 > 執行紀錄 `output/logs/zotero-actions.log`：成功時記錄輸出檔、Zotero 筆記 key、批數與警告數。
 
 ## 安裝
 
-1. 先在終端機確認 CLI 可用：`uv run zotero-lit cards ITEM --profile act --json` 會輸出一行 `{"ok": ...}`。右鍵動作以 `uv run --no-sync` 執行，所以更新程式後請先手動 `uv sync` 一次。
+1. 先在終端機確認 CLI 可用：`uv run zotero-lit cards ITEM --profile staging --json` 會輸出一行 `{"ok": ...}`。右鍵動作以 `uv run --no-sync` 執行，所以更新程式後請先手動 `uv sync` 一次。
 2. `.env`（放在本 repo 根目錄）加上：
    ```
-   PROGRAMVERSE_DIR=D:/你的/ProgramVerse          # act profile 的 vault 根目錄
+   PROGRAMVERSE_DIR=D:/你的/ProgramVerse          # 選填：只有 --profile act 才需要（預設 staging 不需要）
    PROGRAMVERSE_VAULT=ProgramVerse                # 選填：Obsidian vault 名稱，用於完成後開啟主筆記
    ZOTERO_LOCAL_API_KEY=...                       # 摘要與候選要寫 Zotero 筆記時需要（uv run zotero-lit auth）
    ```
@@ -54,7 +56,7 @@
 | --- | --- | --- | --- |
 | T1 | Zotero 能啟動 uv | 在「執行 JavaScript」貼下方 T1 程式 | `exitCode` 為 0，`out` 為 uv 版本字串 |
 | T2 | CLI 在 Zotero 下的環境 | 同一段程式，把 `ARGS` 換成 T2 那行 | `exitCode` 為 0 或 1，`out` 最後一行是含 `"ok"` 的 JSON；表示 `.env` 有讀到 |
-| T3 | 轉成卡片 | 一篇 vault 裡還沒有的已畫線論文，條目右鍵 | ProgramVerse 出現 `{citekey}/{citekey}.md` 與 `cards/{citekey}-001.md` 起的卡片；彈窗張數與畫線數一致 |
+| T3 | 轉成卡片 | 一篇 vault 裡還沒有的已畫線論文，條目右鍵 | 專案 `output/zotero_cards/` 出現 `{citekey}/{citekey}.md` 與 `cards/{citekey}-001.md` 起的卡片（以 `--profile act` 匯入時在 ProgramVerse）；彈窗張數與畫線數一致 |
 | T3b | 已有的論文不被動到 | 對 vault 已有同名資料夾（舊流程匯入）的論文右鍵 | 彈窗顯示錯誤「主筆記已存在，但不是本工具建立的」；vault 檔案不變 |
 | T4 | reader 入口 | 在 PDF reader 右鍵 | 與 T3 同結果 |
 | T5 | 重跑保留人的編輯 | 改一張卡、在主筆記填 `conn`，再畫一條線後重跑 | 只多一張卡；改過的卡與 `conn` 不變；`card_count` +1 |
@@ -62,7 +64,9 @@
 | T7 | 摘要與候選 | 對同一篇跑兩個動作 | 書目下多出兩則筆記；執行中 Zotero 仍可操作 |
 | T8 | 錯誤訊息 | 關掉 Local API；另拿一篇沒 PDF 的書目 | 彈窗顯示錯誤與提示，不是空白或卡住 |
 | T9 | 重複觸發 | 快速點兩次摘要筆記 | 第二次立即回「正在執行中」 |
-| T11 | 筆記轉簡報檔 | 選取一則自己寫的筆記右鍵；再選一篇書目右鍵同一動作 | 前者彈窗顯示 `output/` 下的簡報檔位置；後者彈窗說明請選取筆記、不執行 |
+| T11 | 筆記轉摘要 | 選取一則「從注釋新增筆記」產生的筆記右鍵；再選一篇書目右鍵同一動作 | 前者彈窗顯示重點數與 `output/notes_summary/` 下的檔案，書目下多出「摘要（由筆記產生）」，每個重點有引文與頁碼；後者彈窗說明請選取筆記、不執行 |
+| T12 | 卡片編號穩定 | 轉成卡片後把 `output/zotero_cards/{citekey}` 整個搬走，再畫一條線後重跑 | 只產生一張新卡，編號接續；彈窗顯示「已交付 N」與新卡編號 |
+| T13 | 匯入既有編號 | 對 vault 已有的論文資料夾跑 `uv run zotero-lit import-numbers`，再畫一條線並轉成卡片 | vault 檔案不變；新卡編號為 vault 最大編號 + 1 |
 | T10 | vault 端可用 | 在 AI_workbench 樞紐對新論文跑 `/annotation-card-review`，並看 ProgramVerse 的 Bases「Annotations」視圖 | skill 讀到全部卡片、`card_count` 檢查正常；論文出現在視圖中 |
 
 T1、T2 的程式（Zotero → 工具 → 開發者 → 執行 JavaScript，勾選「以非同步函式執行」；路徑請用反斜線，JavaScript 字串中寫成 `\\`）：

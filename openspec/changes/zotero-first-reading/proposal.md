@@ -40,6 +40,19 @@
 - 筆記來自多篇論文時，主題列出所有論文、每篇加上出處標題，提示詞要求每篇都涵蓋並比較（2026-12-13 實測：未標出處時只寫了第一篇）。
 - **修訂（2026-12-13 維護者）**：原訂「只產生簡報檔，不寫回 Zotero」改為：`--zotero-note`（右鍵動作預設）時也存成第一個有書目的來源筆記所屬書目的子筆記。使用獨立標籤 `claude-lit/notes-slides`，不覆寫摘要筆記、不修改來源筆記；來源相同且未編修才覆寫，否則另建。
 
+### 3a. 筆記轉摘要（2026-12-13 第二輪實測，取代右鍵的筆記轉簡報檔）
+實測：以畫線筆記產生的簡報把 Bocanegra-2022 的結論對調（同時呈現→析取、依序呈現→合取被寫反）、年份寫錯、補出筆記沒有的段落。原因是簡報模板與 15 張、comprehensive 迫使模型填充；換更強的模型不是解法。
+- 新增 `zotero-lit notes-summary NOTE... [--note]`（MCP `zotero_notes_summary`），不套簡報模板：重點數隨畫線多寡；每個重點附逐字引文與頁碼（跨篇附出處），分開呈現轉述、論文說的與「我的註解」；沒畫線的部分只列為「尚未畫線」。
+- 引文沿用 grounding checker 逐字比對來源筆記，對不上的重點捨棄並註明數量，全數捨棄時報錯、不寫筆記。
+- 右鍵動作改名「claude-lit：筆記轉摘要」（key `claude-lit-notes-slides` 與標籤 `claude-lit/notes-slides` 不變），Zotero 筆記標題「摘要（由筆記產生）」，另存 Markdown 到 `output/notes_summary/`。
+- `slides --from-note` 保留，但每次提醒內容可能超出筆記。
+
+### 3c. 轉成卡片輸出到專案 output/，編號穩定（2026-12-13 第二輪實測）
+- 右鍵「轉成卡片」預設改用新的 `staging` profile：輸出到 `output/zotero_cards/{citekey}/`（ACT 格式），不需設定 vault 路徑；由人把新卡複製到 vault。`act`、`ideaverse` 照舊供 CLI 使用。`--open-obsidian` 對 staging 無作用，產生匯入檔時說明。
+- 卡片編號記在不隨卡片資料夾搬走的編號紀錄（`~/.claude_lit/card_numbers/{item_key}.json`）：含標題、引文、頁碼，主筆記清單由紀錄產生；已交付（不在輸出資料夾）的卡片不重建，`--force` 以原編號重出；編號只增不減。
+- `zotero-lit import-numbers DIR`：從既有資料夾（如 vault 的論文資料夾）匯入編號，唯讀。
+- 彈窗顯示輸出資料夾、新卡編號，並提醒只複製新卡、已編修的主筆記只更新卡片清單區。
+
 ### 3b. 簡報格式（2026-12-13 維護者補充）
 - 去除 Q&A、致謝、提問等結尾頁：提示詞禁止、解析後移除、Markdown 模板不再附加 Thank You。
 - `slides` 預設詳細程度改為 `comprehensive`（CLI、API、MCP、右鍵動作；`zettel` 不變），輸出上限提高到 32,000 token。
@@ -62,7 +75,8 @@
 
 ## Impact
 
-- 修改：`api/slides.py`、`api/models.py`、`api/prompts.py`、`api/zotero_actions.py`、`resources/zotero_actions/action.js`、`cli/slides.py`、`cli/zettel.py`、`mcp_server/server.py`、README（雙語）、`usage_guide.jinja2`
+- 新增：`api/notes_summary.py`、`api/card_numbers.py`、`templates/prompts/notes_summary_template.jinja2`
+- 修改：`api/slides.py`、`api/models.py`、`api/prompts.py`、`api/zotero.py`、`api/vault_profiles.py`、`config/vault_profiles.yaml`、`api/zotero_actions.py`、`resources/zotero_actions/action.js`、`cli/slides.py`、`cli/zettel.py`、`mcp_server/server.py`、README（雙語）、`usage_guide.jinja2`
 - 成本：一般長論文送進模型的文字最多約 2.4 倍；批次處理另加每批一次與合併一次的呼叫。用筆記產生簡報的用量則很低。
 - 風險：批次整理可能漏掉跨批的論證，合併時須保留各批的順序與章節。
 - 已驗證（2026-12-13，Zotero 10.0.10）：選取筆記可執行右鍵動作。選取範圍含 PDF 畫線時 Zotero 不會建立外掛選單，動作根本不執行；README 註明先用「從注釋新增筆記」。

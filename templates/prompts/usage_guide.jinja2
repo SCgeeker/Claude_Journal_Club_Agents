@@ -32,23 +32,30 @@ Claude Lit Workflow 以 Zotero 為閱讀與筆記整理的起點：在 Zotero re
 - `--llm-provider auto|google|openai|anthropic|ollama|nvidia`、`--model <名稱>`
 - `--custom-file <檔案>` 指定自訂需求、`--no-custom` 跳過預設
 
+## uv run zotero-lit notes-summary — 筆記轉摘要（確認自己的畫線）
+
+    uv run zotero-lit notes-summary NOTEKEY --note
+    uv run zotero-lit notes-summary NOTEKEY1 NOTEKEY2
+
+只根據選取的 Zotero 筆記（「從注釋新增筆記」的畫線引文與自己寫的段落）寫摘要，不讀 PDF。重點數隨畫線多寡；每個重點附逐字引文與頁碼（跨篇附出處）、轉述與「我的註解」。引文逐字比對來源筆記，對不上的重點捨棄；沒畫線的部分只列為「尚未畫線」。Markdown 存到 `output/notes_summary/`；`--note` 存成第一個有書目的來源筆記所屬書目的子筆記「摘要（由筆記產生）」。
+
 ## uv run slides --from-note — 由 Zotero 筆記產生簡報檔
 
-    uv run slides --from-note NOTEKEY
-    uv run slides --from-note NOTEKEY1 NOTEKEY2 --format pptx
+    uv run slides --from-note NOTEKEY --format pptx
 
-以一則或多則 Zotero 筆記（依指定順序合併）為唯一來源，不讀 PDF。筆記來自多篇論文時，每篇都會涵蓋並比較。加 `--zotero-note` 時也存成第一個有書目的來源筆記所屬書目的子筆記（不覆寫摘要筆記與來源筆記）。來源是本工具產生、尚未編修的筆記時會提醒先編修。其餘選項同上。
+以 Zotero 筆記為唯一來源產生簡報檔；簡報模板會讓內容超出筆記，每次執行都會提醒。要確認畫線請改用 notes-summary。加 `--zotero-note` 時也存成 Zotero 筆記。其餘選項同上。
 
 ## uv run zotero-lit cards — 畫線轉卡片（閱讀後）
 
+    uv run zotero-lit cards ITEM --profile staging
     uv run zotero-lit cards ITEM --profile act
-    uv run zotero-lit cards ITEM --out <vault 暫存區> --color-label yellow=claim
+    uv run zotero-lit import-numbers <vault 中的論文資料夾>
 
-每條 Zotero 標注一張卡片（逐字引文、頁碼、回跳 reader 的連結、使用者的註解），不經 LLM 改寫原文。`--profile act` 直接寫進 ProgramVerse 的 ACT 結構。
+每條 Zotero 標注一張卡片（逐字引文、頁碼、回跳 reader 的連結、使用者的註解），不經 LLM 改寫原文。`--profile staging` 輸出到專案 `output/zotero_cards/`（ACT 格式），再把新卡複製進 vault；`--profile act` 直接寫進 ProgramVerse 的 ACT 結構。編號記在不隨資料夾搬走的編號紀錄：已交付的卡片不重建、新畫線接續編號；`import-numbers` 從既有資料夾匯入編號（唯讀）。
 
 ## uv run zotero-lit actions — Zotero 右鍵動作
 
-產生 Actions & Tags 匯入檔：摘要筆記、畫線候選、轉成卡片（條目與閱讀器）、筆記轉簡報檔（也存成 Zotero 筆記）。個別 PDF 畫線不能直接選取執行，請先用 Zotero 的「從注釋新增筆記」做成筆記。
+產生 Actions & Tags 匯入檔：摘要筆記、畫線候選、轉成卡片（條目與閱讀器，預設輸出到專案 output/）、筆記轉摘要（也存成 Zotero 筆記）。個別 PDF 畫線不能直接選取執行，請先用 Zotero 的「從注釋新增筆記」做成筆記。
 
 # 停止開發（功能照常，執行時在 stderr 提示）
 
@@ -57,7 +64,7 @@ Claude Lit Workflow 以 Zotero 為閱讀與筆記整理的起點：在 Zotero re
     uv run slides --pdf paper.pdf --style modern_academic
     uv run slides --url https://arxiv.org/abs/1234
 
-改用：`uv run slides --zotero ITEM` 或 `--from-note NOTE`。
+改用：`uv run slides --zotero ITEM`；自己的筆記用 `uv run zotero-lit notes-summary NOTE`。
 
 ## uv run zettel — 由模型直接從 PDF 產生卡片
 
@@ -86,6 +93,7 @@ Claude Lit Workflow 以 Zotero 為閱讀與筆記整理的起點：在 Zotero re
 
 - 「幫我讀 Barsalou-1999 前先看看哪些段落值得畫線」→ `uv run zotero-lit highlights Barsalou-1999 --note`
 - 「把這篇 Zotero 書目做成教學風格的簡報，摘要也存進 Zotero」→ `uv run slides --zotero <ITEM> --style teaching --zotero-note`
-- 「用我在 Zotero 寫的筆記做一份 PPTX 簡報，也存進 Zotero」→ `uv run slides --from-note <NOTEKEY> --format pptx --zotero-note`
-- 「把我在 Zotero 的畫線轉成 ProgramVerse 卡片」→ `uv run zotero-lit cards <ITEM> --profile act`
+- 「根據我在 Zotero 的畫線筆記寫摘要，確認我有沒有讀懂，也存進 Zotero」→ `uv run zotero-lit notes-summary <NOTEKEY> --note`
+- 「用我在 Zotero 寫的筆記做一份 PPTX 簡報」→ `uv run slides --from-note <NOTEKEY> --format pptx`（內容可能超出筆記）
+- 「把我在 Zotero 的畫線轉成卡片」→ `uv run zotero-lit cards <ITEM> --profile staging`（再把新卡複製進 vault）
 - 「把 paper.pdf 直接做成投影片」→ `uv run slides --pdf paper.pdf`（停止開發，建議先把 PDF 加入 Zotero 再用 `--zotero`）
