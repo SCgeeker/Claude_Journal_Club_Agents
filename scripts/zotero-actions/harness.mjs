@@ -64,7 +64,9 @@ const fakeResult = notesAction
       error: "主筆記已存在，但不是本工具建立的（沒有卡片清單標記）：D:\\Vaults\\範例 Vault\\Atlas\\Annotations\\Beller-2025\\Beller-2025.md",
       hint: "這篇論文由舊流程匯入；如要改用本工具，請先把該資料夾移到別處" }] }
   : { ok: true, action: "cards",
-      results: [{ ok: true, item: itemKey, title: "Fake paper", created: 2, skipped: 0, orphans: [],
+      results: [{ ok: true, item: itemKey, title: "Fake paper", created: 3, skipped: 0, delivered: 11, orphans: [],
+                  output_dir: "/repo/output/zotero_cards/Guest-2025a", staging: true,
+                  new_cards: ["Guest-2025a-012", "Guest-2025a-013", "Guest-2025a-014", "Guest-2025a-020"],
                   warnings: ["1 個圖片標注（框選的圖）未轉成卡片"], open_uri: "obsidian://open?vault=PV&file=x.md" }] };
 const fake = fakeOk || fakeError;
 

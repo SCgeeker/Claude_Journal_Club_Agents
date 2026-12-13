@@ -1563,7 +1563,14 @@ def _guard_foreign_folder(index_path: Path, card_dir: Path, safe_key: str) -> No
 
 
 def _write_profile_cards(request, profile, src, cite_key, anns, all_keys, warnings, emit) -> ZoteroCardsResult:
-    """vault profile：主筆記 + cards/{citekey}-NNN.md；以卡片 frontmatter 的 zotero_annotation 對應標注。"""
+    """vault profile：主筆記 + cards/{citekey}-NNN.md。
+
+    編號以卡片編號紀錄（card_numbers，不隨輸出資料夾搬走）為準；輸出資料夾中帶 zotero_annotation
+    的既有卡片會先併入紀錄（相容先前直接寫進 vault 的卡片）。已編號的標注：卡片在輸出資料夾就保留，
+    不在（已複製到 vault 後移走）就不重建；`force` 才以原編號重新輸出。新標注接在最大編號之後。
+    """
+    from . import card_numbers
+
     safe_key = _safe_filename(cite_key)
     base = resolve_base(profile, request.output_dir)
     index_path = base / profile.main_note.format(citekey=safe_key)
@@ -1572,34 +1579,40 @@ def _write_profile_cards(request, profile, src, cite_key, anns, all_keys, warnin
     _guard_foreign_folder(index_path, card_dir, safe_key)
 
     card_tpl = _load_template(profile.card_template)
-    card_dir.mkdir(parents=True, exist_ok=True)
     today = datetime.now().strftime("%Y-%m-%d")
 
+    reg = card_numbers.load(src.item_key)
+    reg["citekey"], reg["title"] = cite_key, src.title
     num_pat = re.compile(rf"^{re.escape(safe_key)}-(\d{{3,}})\.md$")
-    by_ann: Dict[str, Path] = {}
-    max_no = 0
-    for p in card_dir.glob(f"{safe_key}-*.md"):
-        m = num_pat.match(p.name)
-        if m:
-            max_no = max(max_no, int(m.group(1)))
-        ann_key = _read_fm(p).get("zotero_annotation")
-        if ann_key:
-            by_ann[str(ann_key)] = p
+    found = {k: v for k, v in card_numbers.scan_files(card_dir.glob("*.md")).items()
+             if num_pat.match(v["path"].name)}
+    _, conflicts = card_numbers.merge(reg, found)
+    if conflicts:
+        warnings.append(f"{len(conflicts)} 張輸出資料夾中的卡片編號與編號紀錄不一致（以紀錄為準）："
+                        + "；".join(conflicts[:3]))
 
     emit(ProgressEvent(stage="write", message=f"正在寫入 {len(anns)} 張卡片...", total=len(anns)))
     card_files: List[str] = []
-    created = updated = skipped = 0
+    new_cards: List[str] = []
+    created = updated = skipped = delivered = 0
+    card_dir.mkdir(parents=True, exist_ok=True)
     for att, ann in anns:
         f = _card_fields(request, src, cite_key, ann, today)
-        path = by_ann.get(ann["key"])
-        if path is None:
-            max_no += 1
-            path = card_dir / f"{safe_key}-{max_no:03d}.md"
-            by_ann[ann["key"]] = path
-        elif not request.force:
-            skipped += 1
-            card_files.append(str(path.resolve()))
-            continue
+        rec = reg["cards"].get(ann["key"])
+        if rec is None:
+            number = card_numbers.assign(reg, ann["key"], label=f["label"], quote=f["text"], page=f["page"])
+            path = card_dir / f"{safe_key}-{number:03d}.md"
+            new_cards.append(path.stem)
+        else:
+            path = card_dir / f"{safe_key}-{rec['number']:03d}.md"
+            if not request.force:
+                if path.exists():
+                    skipped += 1
+                    card_files.append(str(path.resolve()))
+                else:
+                    delivered += 1      # 已交付（複製到 vault 後移走），不重建
+                continue
+            rec.update(label=f["label"], quote=f["text"], page=f["page"])
         existed = path.exists()
         fm = {"title": f["fm"]["title"], "description": f["text"] or None}
         fm.update({k: v for k, v in f["fm"].items() if k != "title"})
@@ -1610,31 +1623,36 @@ def _write_profile_cards(request, profile, src, cite_key, anns, all_keys, warnin
         ).strip() + "\n")
         card_files.append(str(path.resolve()))
         updated, created = (updated + 1, created) if existed else (updated, created + 1)
+    registry_file = card_numbers.save(reg)
 
-    orphans = sorted(str(p.resolve()) for k, p in by_ann.items() if k not in all_keys)
+    orphans = []
+    for k, rec in sorted(reg["cards"].items(), key=lambda kv: kv[1]["number"]):
+        if k not in all_keys:
+            p = card_dir / f"{safe_key}-{rec['number']:03d}.md"
+            orphans.append(str(p.resolve()) if p.exists() else p.stem)
     if orphans:
-        warnings.append(f"{len(orphans)} 張卡片在 Zotero 已無對應標注（未刪除，請人工處理）")
+        warnings.append(f"{len(orphans)} 張卡片在 Zotero 已無對應標注（未刪除，編號不會重用，請人工處理）")
 
-    # 主筆記清單 = cards/ 內全部編號卡片（含先前以其他顏色條件產生的）
+    # 主筆記清單 = 編號紀錄中的全部卡片（含已交付、不在輸出資料夾的）；卡片在場時以卡片的標題為準
     entries = []
-    for p in sorted(card_dir.glob(f"{safe_key}-*.md"), key=lambda p: (len(p.stem), p.stem)):
-        if not num_pat.match(p.name):
-            continue
-        fm = _read_fm(p)
+    for k, rec in sorted(reg["cards"].items(), key=lambda kv: kv[1]["number"]):
+        name = f"{safe_key}-{rec['number']:03d}"
+        fm = _read_fm(card_dir / f"{name}.md") if (card_dir / f"{name}.md").exists() else {}
         entries.append({
-            "name": p.stem,
-            "label": fm.get("title") or p.stem,
-            "quote": fm.get("description") or "",
-            "page": fm.get("page"),
+            "name": name,
+            "label": fm.get("title") or rec.get("label") or name,
+            "quote": fm.get("description") or rec.get("quote") or "",
+            "page": fm.get("page") or rec.get("page"),
         })
     _write_main_note(profile, index_path, src, cite_key, entries, today)
 
     vault = vault_name(profile)
     return ZoteroCardsResult(
         output_dir=str(index_path.parent.resolve()), index_file=str(index_path.resolve()),
-        card_files=card_files, created=created, updated=updated, skipped=skipped, cite_key=cite_key,
+        card_files=card_files, created=created, updated=updated, skipped=skipped, delivered=delivered,
+        new_cards=new_cards, cite_key=cite_key,
         zotero_item_key=src.item_key, title=src.title, orphans=orphans, warnings=warnings,
-        profile=profile.name,
+        profile=profile.name, staging=profile.staging, numbering_file=str(registry_file),
         open_uri=obsidian_open_uri(vault, index_path, vault_root(profile)) if vault else None,
     )
 

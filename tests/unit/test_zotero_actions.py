@@ -54,6 +54,8 @@ def test_config_per_action():
     assert cfg["claude-lit-slides-note"]["action"] == "slides" and cfg["claude-lit-slides-note"]["mode"] == "each"
     assert cfg["claude-lit-highlights-note"]["action"] == "highlights"
     assert cfg["claude-lit-cards"]["mode"] == "batch" and cfg["claude-lit-cards"]["profile"] == "act"
+    default = {k: _config(a["data"]) for k, a in _load(za.render_yaml(za.build_actions("/srv/x")))["actions"].items()}
+    assert default["claude-lit-cards"]["profile"] == "staging"      # 第二輪實測 C：預設輸出到專案 output/
     assert cfg["claude-lit-cards-reader"]["mode"] == "reader"
     assert all(c["uv"] is None for c in cfg.values())     # 未指定 --uv：執行時自動偵測
     assert cfg["claude-lit-slides-note"]["profile"] is None
@@ -140,7 +142,20 @@ def _harness(tmp_path, *args):
 @needs_node
 def test_harness_fake_ok(tmp_path):
     out = _harness(tmp_path, "claude-lit-cards", "--fake-ok")
-    assert "新增 2" in out and "⚠ 1 個圖片標注" in out
+    assert "新增 3" in out and "已交付 11" in out and "⚠ 1 個圖片標注" in out
+    flat = out.replace("\n", "").replace(" ", "")
+    assert "位置：/repo/output/zotero_cards/Guest-2025a" in flat
+    assert "新卡編號：012–014、020" in flat
+    assert "只把新卡複製到vault" in flat and "只更新卡片清單區" in flat
+
+
+def test_open_obsidian_ignored_for_staging(tmp_path):
+    info = za.write_actions_file(out=tmp_path / "a.yml", repo=REPO_ROOT, open_obsidian=True)
+    assert any("--open-obsidian" in w for w in info["warnings"])
+    cfg = _config(_load((tmp_path / "a.yml").read_text(encoding="utf-8"))["actions"]["claude-lit-cards"]["data"])
+    assert cfg["openObsidian"] is False and cfg["profile"] == "staging"
+    info = za.write_actions_file(out=tmp_path / "b.yml", repo=REPO_ROOT, profile="act", open_obsidian=True)
+    assert not info["warnings"]
 
 
 @needs_node

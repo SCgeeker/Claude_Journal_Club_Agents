@@ -32,3 +32,9 @@ def sample_paper_data():
         "abstract": "This is a test paper abstract.",
         "keywords": ["test", "sample"],
     }
+
+
+@pytest.fixture(autouse=True)
+def _isolated_state_dir(tmp_path_factory, monkeypatch):
+    """筆記寫入紀錄與卡片編號紀錄寫到暫存目錄，不碰使用者的 ~/.claude_lit。"""
+    monkeypatch.setenv("CLAUDE_LIT_STATE_DIR", str(tmp_path_factory.mktemp("state")))

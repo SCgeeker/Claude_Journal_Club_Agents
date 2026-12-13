@@ -296,8 +296,10 @@ async def zotero_annotation_cards(
 
     卡片含逐字引文、頁碼、回跳 Zotero reader 的連結與使用者筆記；citekey 自動取自
     Zotero / Better BibTeX。已存在的卡片預設保留（force=True 才覆寫）。
-    profile 指定 vault 輸出結構（如 act：{citekey}/{citekey}.md + cards/，見 config/vault_profiles.yaml）；
-    未指定時沿用舊格式。
+    profile 指定 vault 輸出結構（見 config/vault_profiles.yaml）：staging 輸出到專案 output/zotero_cards/
+    （ACT 格式，由人把 new_cards 複製到 vault）；act 直接寫進 vault；未指定時沿用舊格式。
+    vault profile 的卡片編號記在不隨資料夾搬走的編號紀錄：新畫線接續最大編號、刪除過的編號不重用；
+    已交付（不在輸出資料夾）的卡片不重建（delivered），force=True 以原編號重新輸出。
     """
     kwargs = dict(
         zotero_item=zotero_item, output_dir=output_dir, cite_key=cite_key,

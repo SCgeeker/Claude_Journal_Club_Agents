@@ -196,3 +196,22 @@ class TestGenerate:
                                   output_path=tmp_path / "s.md")
         generate_notes_summary(req, client=MemClient(ITEMS), llm=llm)
         assert "in English" in llm.prompts[0]
+
+
+def test_cli_notes_summary_json(monkeypatch, capsys, tmp_path):
+    from claude_lit.api.models import NotesSummaryResult
+    from claude_lit.cli import zotero_lit
+
+    monkeypatch.chdir(tmp_path)
+    seen = {}
+
+    def fake(req, progress=None):
+        seen["req"] = req
+        return NotesSummaryResult(output_file="/o/s.md", topic="T", points=[], provider_used="fake",
+                                  zotero_note_key="N1", zotero_item_key="P1")
+
+    monkeypatch.setattr(zotero_lit, "generate_notes_summary", fake)
+    assert zotero_lit.main(["notes-summary", "NOTEAAA1", "NOTEBBB2", "--note", "--json"]) == 0
+    out = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+    assert out["ok"] and out["action"] == "notes-summary" and out["item"] == "NOTEAAA1,NOTEBBB2"
+    assert seen["req"].zotero_notes == ["NOTEAAA1", "NOTEBBB2"] and seen["req"].zotero_note

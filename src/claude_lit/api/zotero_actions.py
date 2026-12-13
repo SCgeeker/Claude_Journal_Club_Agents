@@ -94,7 +94,10 @@ def render_script(spec: ActionSpec, repo: str, uv: Optional[str], profile: Optio
     return head + literal + ";" + rest[end + 2:]
 
 
-def build_actions(repo: str, uv: Optional[str] = None, profile: Optional[str] = "act",
+DEFAULT_PROFILE = "staging"   # 轉成卡片預設輸出到專案 output/，由人把新卡複製到 vault
+
+
+def build_actions(repo: str, uv: Optional[str] = None, profile: Optional[str] = DEFAULT_PROFILE,
                   open_obsidian: bool = False) -> Dict:
     actions = {}
     for spec in ACTIONS:
@@ -129,11 +132,20 @@ def render_yaml(payload: Dict) -> str:
     return header + yaml.dump(payload, Dumper=_Dumper, allow_unicode=True, sort_keys=False, width=1 << 20)
 
 
-def write_actions_file(out: Optional[Path] = None, uv: Optional[str] = None, profile: Optional[str] = "act",
+def write_actions_file(out: Optional[Path] = None, uv: Optional[str] = None,
+                       profile: Optional[str] = DEFAULT_PROFILE,
                        open_obsidian: bool = False, repo: Optional[Path] = None) -> Dict:
+    from .vault_profiles import get_profile
+
     repo_path = (repo or find_repo()).resolve()
     out_path = Path(out) if out else repo_path / DEFAULT_OUT
     warnings = []
+    if open_obsidian and get_profile(profile).staging:
+        open_obsidian = False
+        warnings.append(
+            f"--open-obsidian 對 {profile} 無作用：卡片輸出在專案 output/，不在 vault，已忽略；"
+            "要直接寫進 vault 並開啟主筆記，請加 --profile act（需設 PROGRAMVERSE_DIR、PROGRAMVERSE_VAULT）"
+        )
     if uv and not Path(uv).exists():
         warnings.append(f"--uv 指定的檔案在這台電腦上不存在：{uv}")
     payload = build_actions(str(repo_path), uv=uv, profile=profile, open_obsidian=open_obsidian)
@@ -144,5 +156,6 @@ def write_actions_file(out: Optional[Path] = None, uv: Optional[str] = None, pro
         "repo": _native(str(repo_path)),
         "uv": _native(uv) if uv else None,
         "actions": [a.key for a in ACTIONS],
+        "profile": profile,
         "warnings": warnings,
     }

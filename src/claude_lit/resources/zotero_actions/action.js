@@ -1,7 +1,7 @@
 // claude-lit 右鍵動作（由 `uv run zotero-lit actions` 產生，請勿手改；要改設定請重新產生再匯入）
 // 五個動作共用這份腳本，差別只在下面的 CONFIG。
 const CONFIG = /*__CLAUDE_LIT_CONFIG__*/ {
-  title: "claude-lit", action: "cards", mode: "batch", repo: "", uv: null, profile: "act", openObsidian: false,
+  title: "claude-lit", action: "cards", mode: "batch", repo: "", uv: null, profile: "staging", openObsidian: false,
 };
 
 const Zotero = require("Zotero");
@@ -193,11 +193,39 @@ function describe(r, titles) {
   }
   const warns = (r.warnings || []).map(w => `   ⚠ ${w}`);
   const files = CONFIG.action === "notes-summary" && r.output_file ? ["   位置：" + r.output_file] : [];
+  if (CONFIG.action === "cards") files.push(...cardLines(r));
   return [(warns.length ? "⚠ " : "✓ ") + name + "：" + summary(r), ...files, ...warns];
 }
 
+// 新卡編號：連續的合併成「001–003」
+function numberRanges(names) {
+  const nums = names.map(n => (String(n).match(/-(\d{3,})$/) || [])[1]).filter(Boolean);
+  if (!nums.length) return names.join("、");
+  const out = [];
+  let a = nums[0], b = nums[0];
+  for (const n of nums.slice(1).concat([null])) {
+    if (n !== null && Number(n) === Number(b) + 1) { b = n; continue; }
+    out.push(a === b ? a : `${a}–${b}`);
+    if (n !== null) { a = n; b = n; }
+  }
+  return out.join("、");
+}
+
+function cardLines(r) {
+  const lines = [];
+  if (r.output_dir) lines.push("   位置：" + r.output_dir);
+  if ((r.new_cards || []).length) lines.push("   新卡編號：" + numberRanges(r.new_cards));
+  if (r.staging && (r.new_cards || []).length) {
+    lines.push("   💡 只把新卡複製到 vault；主筆記若已編修，只更新卡片清單區，勿整檔覆蓋");
+  }
+  return lines;
+}
+
 function summary(r) {
-  if (CONFIG.action === "cards") return `新增 ${r.created}、保留 ${r.skipped}${r.orphans && r.orphans.length ? "、孤兒 " + r.orphans.length : ""}`;
+  if (CONFIG.action === "cards") {
+    return `新增 ${r.created}、保留 ${r.skipped}` + (r.delivered ? `、已交付 ${r.delivered}` : "")
+      + (r.orphans && r.orphans.length ? "、孤兒 " + r.orphans.length : "");
+  }
   if (CONFIG.action === "highlights") return `候選 ${r.candidate_count ?? "?"} 段，已存成筆記`;
   if (CONFIG.action === "notes-summary") {
     const n = (r.points || []).length;

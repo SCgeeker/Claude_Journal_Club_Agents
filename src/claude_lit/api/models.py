@@ -282,7 +282,7 @@ class ZoteroCardsRequest(BaseModel):
     annotation_types: List[str] = ["highlight", "underline", "note", "text"]
     colors: Optional[List[str]] = None  # 只取這些顏色（名稱如 yellow 或 hex）；None = 全部
     color_labels: Dict[str, str] = {}   # 顏色 → 語意標籤，如 {"yellow": "claim"}
-    force: bool = False                 # 覆寫已存在的卡片（預設保留人已編輯的檔案）
+    force: bool = False                 # 覆寫已存在的卡片；vault profile 下也以原編號重新輸出已交付的卡片
     profile: Optional[str] = None       # vault 輸出 profile（config/vault_profiles.yaml）；None = default
 
 
@@ -293,6 +293,10 @@ class ZoteroCardsResult(BaseModel):
     created: int = 0
     updated: int = 0
     skipped: int = 0       # 已存在而保留的卡片
+    delivered: int = 0     # 已編號、但卡片不在輸出資料夾（已複製到 vault 後移走），未重建
+    new_cards: List[str] = []   # 本次新編號的卡片名稱（{citekey}-NNN）
+    staging: bool = False       # 輸出在暫存區（專案 output/），需由人複製到 vault
+    numbering_file: Optional[str] = None  # 卡片編號紀錄檔
     cite_key: str
     zotero_item_key: str
     title: str = ""
