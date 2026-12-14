@@ -59,7 +59,7 @@ class TestToolDiscovery:
                 "list_options",
                 "read_output",
                 "zotero_highlight_guide",
-                "zotero_annotation_cards",
+                "zotero_annotation_cards", "zotero_notes_summary",
             }
             schema = next(t for t in result.tools if t.name == "generate_slides").inputSchema
             props = schema["properties"]
@@ -267,3 +267,54 @@ class TestPrompts:
             text = result.messages[0].content.text
             assert "論文內容片段" in text
             assert "Test-2024" in text  # cite_key 由檔名推斷
+
+
+class TestZoteroFirst:
+    """zotero-first-reading：停止開發的標示與 Zotero 筆記來源（spec: mcp-server）"""
+
+    @pytest.mark.anyio
+    async def test_deprecated_descriptions(self):
+        from claude_lit.api import deprecation  # noqa: F401
+        async with client_session(server_mod.mcp) as client:
+            tools = {t.name: t for t in (await client.list_tools()).tools}
+            assert tools["generate_zettel"].description.startswith("停止開發")
+            assert "zotero_annotation_cards" in tools["generate_zettel"].description
+            assert "zotero_notes" in tools["generate_slides"].inputSchema["properties"]
+            prompts = {p.name: p for p in (await client.list_prompts()).prompts}
+            for name in ("slides-prompt", "zettel-prompt"):
+                assert prompts[name].description.startswith("停止開發")
+
+    @pytest.mark.anyio
+    async def test_zettel_warning(self, monkeypatch):
+        from claude_lit.api import deprecation
+        monkeypatch.setattr(server_mod, "api_generate_zettel", lambda req, **kw: _fake_zettel_result())
+        async with client_session(server_mod.mcp) as client:
+            result = await client.call_tool("generate_zettel", {"pdf": "D:/papers/p.pdf"})
+            assert not result.isError
+            assert deprecation.MCP_ZETTEL in result.structuredContent["warnings"]
+
+    @pytest.mark.anyio
+    @pytest.mark.parametrize("args,warned", [
+        ({"topic": "t"}, True),
+        ({"pdf": "D:/p.pdf"}, True),
+        ({"zotero_item": "ABCD1234"}, False),
+        ({"zotero_notes": ["NOTE0001"]}, False),
+    ])
+    async def test_slides_warning_only_for_legacy(self, monkeypatch, args, warned):
+        from claude_lit.api import deprecation
+        captured = {}
+        monkeypatch.setattr(server_mod, "api_generate_slides",
+                            lambda req, **kw: captured.update(req=req) or _fake_slide_result())
+        async with client_session(server_mod.mcp) as client:
+            result = await client.call_tool("generate_slides", args)
+            assert not result.isError
+            assert (deprecation.MCP_SLIDES in result.structuredContent["warnings"]) is warned
+        if "zotero_notes" in args:
+            assert captured["req"].zotero_notes == ["NOTE0001"]
+
+    @pytest.mark.anyio
+    async def test_slides_prompt_rejects_zotero_item(self):
+        async with client_session(server_mod.mcp) as client:
+            with pytest.raises(Exception) as e:
+                await client.get_prompt("slides-prompt", {"zotero_item": "ABCD1234"})
+            assert "generate_slides" in str(e.value)

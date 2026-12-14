@@ -403,20 +403,24 @@ class TestSlidesNote:
 
     def test_generate_slides_saves_note(self, client, session, tmp_path, monkeypatch):
         import claude_lit.api.slides as smod
-        from claude_lit.api.sources import SourceContent
 
         monkeypatch.setattr(client, "attachment_path", lambda att: tmp_path / "x.pdf")
         captured = {}
+        body = "Introduction. " * 30
+        refs = "References\nSmith, J. (2020). A paper."
 
-        def fake_resolve_source(**kw):
-            captured.update(kw)
-            return SourceContent(content="全文", topic=kw["topic"])
+        def fake_extract(path):
+            captured["pdf"] = path
+            text = body + "\n\n" + refs + "\n\nFigure 1. A caption."
+            page_map = [(0, 1), (len(body) + 2, 2), (len(body) + 2 + len(refs) + 2, 1)]
+            return zmod.ExtractedPDF(text, page_map, ["這是 Accepted Article"], [])
 
         class FakeMaker:
             def __init__(self, **kw):
                 pass
 
             def generate_prompt(self, **kw):
+                captured.update(kw)
                 return "prompt"
 
             def call_llm(self, *a, **kw):
@@ -430,7 +434,7 @@ class TestSlidesNote:
                 Path(path).write_text("md", encoding="utf-8")
                 return path
 
-        monkeypatch.setattr(smod, "resolve_source", fake_resolve_source)
+        monkeypatch.setattr(zmod, "extract_pdf", fake_extract)
         monkeypatch.setattr(smod, "SlideMaker", FakeMaker)
         res = smod.generate_slides(
             SlideRequest(zotero_item="ABCD1234", zotero_note=True,
@@ -439,6 +443,11 @@ class TestSlidesNote:
         )
         assert captured["pdf"] == tmp_path / "x.pdf"
         assert captured["topic"] == "Perceptual symbol systems"
+        # 參考文獻剝除、圖說保留；未定稿警告進入結果
+        assert "Smith, J." not in captured["pdf_content"]
+        assert "Figure 1. A caption." in captured["pdf_content"]
+        assert "這是 Accepted Article" in res.warnings
+        assert res.batches == 1
         assert res.zotero_note_key == "NOTE0001"
         assert res.zotero_item_key == "ABCD1234"
         note = next(c for c in reversed(session.calls) if c[0] == "POST")[2]["json"][0]
@@ -728,6 +737,22 @@ class TestRegeneratedNotes:
         k2, updated = zmod.upsert_generated_note(client, "ABCD1234", "<p>v2</p>", zmod.SUMMARY_TAG)
         assert not updated and k2 != k1
         assert "我的補充" in store.notes[k1]["note"]
+
+    def test_editor_resave_still_overwritten(self, client, session):
+        """PR #9 驗收第 5 點：在 Zotero 開啟後編輯器重存（版本號增加、文字不變）不算編修"""
+        store = FakeNoteStore(session)
+        k1, _ = zmod.upsert_generated_note(client, "ABCD1234", "<h1>摘要</h1><p>v1</p>", zmod.SUMMARY_TAG)
+        note = store.notes[k1]
+        note["note"] = '<div data-schema-version="9"><h1>摘要</h1>\n<p>v1</p>\n</div>'
+        note["version"] += 2
+        assert zmod._is_unedited_generated(note)   # 仍視為未編修
+        k2, updated = zmod.upsert_generated_note(client, "ABCD1234", "<p>v2</p>", zmod.SUMMARY_TAG)
+        assert updated and k2 == k1 and store.notes[k1]["note"] == "<p>v2</p>"
+
+    def test_note_text_hash_ignores_markup(self):
+        a = zmod.note_text_hash("<h1>摘要</h1><p>內文 一</p>")
+        b = zmod.note_text_hash('<div data-schema-version="9"><h1>摘要</h1>\n<p>內文  一</p></div>')
+        assert a == b != zmod.note_text_hash("<h1>摘要</h1><p>內文 二</p>")
 
     def test_other_tag_or_unknown_note_untouched(self, client, session):
         store = FakeNoteStore(session)
@@ -1383,3 +1408,24 @@ def test_small_font_references_fill_right_column(tmp_path):
     assert res.layouts[0].columns == 2
     assert " ".join(LEFT.split()) in " ".join(res.text.split())
     assert " ".join(RIGHT.split()) in " ".join(res.text.split())
+
+
+def test_default_local_url_is_ipv4(monkeypatch):
+    """PR #9 第四輪：localhost 在 Windows 每次查詢約慢 2 秒"""
+    from claude_lit.integrations import zotero_client as zc
+
+    monkeypatch.delenv("ZOTERO_LOCAL_URL", raising=False)
+    assert zc.DEFAULT_LOCAL_URL == "http://127.0.0.1:23119"
+    assert ZoteroClient().local_url.startswith("http://127.0.0.1:23119")
+    monkeypatch.setenv("ZOTERO_LOCAL_URL", "http://localhost:9999")
+    assert ZoteroClient().local_url.startswith("http://localhost:9999")
+
+
+def test_get_items_batches_by_50(client, session):
+    keys = [f"K{i:07d}" for i in range(120)]
+    session.routes[("GET", f"{BASE}/api/users/0/items")] = lambda kw: FakeResp(
+        200, [_wrap({"key": k, "itemType": "annotation"}) for k in kw["params"]["itemKey"].split(",")])
+    got = client.get_items(keys + keys[:3], item_type="annotation")
+    assert [g["key"] for g in got] == keys
+    calls = [c for c in session.calls if c[1].endswith("/users/0/items")]
+    assert len(calls) == 3 and all(c[2]["params"]["itemType"] == "annotation" for c in calls)

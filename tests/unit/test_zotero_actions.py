@@ -20,7 +20,8 @@ needs_node = pytest.mark.skipif(NODE is None, reason="需要 node")
 
 ODD_REPO = "D:\\我的 資料\\研究 tools\\claude_lit_workflow"
 ODD_UV = "C:\\Users\\王 小明\\.local\\bin\\uv.exe"
-KEYS = ["claude-lit-slides-note", "claude-lit-highlights-note", "claude-lit-cards", "claude-lit-cards-reader"]
+KEYS = ["claude-lit-slides-note", "claude-lit-highlights-note", "claude-lit-cards", "claude-lit-cards-reader",
+        "claude-lit-notes-slides"]
 
 
 def _config(script: str) -> dict:
@@ -53,9 +54,15 @@ def test_config_per_action():
     assert cfg["claude-lit-slides-note"]["action"] == "slides" and cfg["claude-lit-slides-note"]["mode"] == "each"
     assert cfg["claude-lit-highlights-note"]["action"] == "highlights"
     assert cfg["claude-lit-cards"]["mode"] == "batch" and cfg["claude-lit-cards"]["profile"] == "act"
+    default = {k: _config(a["data"]) for k, a in _load(za.render_yaml(za.build_actions("/srv/x")))["actions"].items()}
+    assert default["claude-lit-cards"]["profile"] == "staging"      # 第二輪實測 C：預設輸出到專案 output/
     assert cfg["claude-lit-cards-reader"]["mode"] == "reader"
     assert all(c["uv"] is None for c in cfg.values())     # 未指定 --uv：執行時自動偵測
     assert cfg["claude-lit-slides-note"]["profile"] is None
+    assert cfg["claude-lit-notes-slides"]["action"] == "notes-summary"
+    assert data["actions"]["claude-lit-notes-slides"]["menu"] == "claude-lit：筆記轉摘要"
+    assert cfg["claude-lit-notes-slides"]["mode"] == "notes"
+    assert cfg["claude-lit-notes-slides"]["profile"] is None
 
 
 def test_regenerate_same_keys(tmp_path):
@@ -135,7 +142,20 @@ def _harness(tmp_path, *args):
 @needs_node
 def test_harness_fake_ok(tmp_path):
     out = _harness(tmp_path, "claude-lit-cards", "--fake-ok")
-    assert "新增 2" in out and "⚠ 1 個圖片標注" in out
+    assert "新增 3" in out and "已交付 11" in out and "⚠ 1 個圖片標注" in out
+    flat = out.replace("\n", "").replace(" ", "")
+    assert "位置：/repo/output/zotero_cards/Guest-2025a" in flat
+    assert "新卡編號：012–014、020" in flat
+    assert "只把新卡複製到vault" in flat and "只更新卡片清單區" in flat
+
+
+def test_open_obsidian_ignored_for_staging(tmp_path):
+    info = za.write_actions_file(out=tmp_path / "a.yml", repo=REPO_ROOT, open_obsidian=True)
+    assert any("--open-obsidian" in w for w in info["warnings"])
+    cfg = _config(_load((tmp_path / "a.yml").read_text(encoding="utf-8"))["actions"]["claude-lit-cards"]["data"])
+    assert cfg["openObsidian"] is False and cfg["profile"] == "staging"
+    info = za.write_actions_file(out=tmp_path / "b.yml", repo=REPO_ROOT, profile="act", open_obsidian=True)
+    assert not info["warnings"]
 
 
 @needs_node
@@ -161,3 +181,34 @@ def test_harness_uv_in_home(tmp_path):
     exe.write_text("")
     out = _harness(tmp_path, "claude-lit-highlights-note", "--fake-ok", "--home", str(tmp_path), "--no-path")
     assert f'$ "{json.dumps(str(exe))[1:-1]}"' in out
+
+
+@needs_node
+def test_harness_notes_to_summary(tmp_path):
+    """PR #9 第二輪實測 B：右鍵動作改走筆記轉摘要"""
+    out = _harness(tmp_path, "claude-lit-notes-slides", "--fake-ok")
+    assert '"zotero-lit" "notes-summary" "NOTE0001" "NOTE0002" "--note" "--json"' in out
+    assert "我的閱讀筆記 等 2 則筆記" in out and "摘要 3 個重點" in out and "捨棄 1 個" in out
+    assert "略去轉述1" in out.replace("\n", "").replace(" ", "") and "未核對" not in out
+    assert "已存成筆記" in out and "位置：/repo/output/notes_summary/" in out
+
+
+@needs_node
+def test_harness_notes_requires_notes(tmp_path):
+    out = _harness(tmp_path, "claude-lit-notes-slides", "--fake-ok", "--select-items")
+    assert "請選取 Zotero 筆記" in out
+    assert "$ " not in out          # 沒有執行 CLI
+
+
+@needs_node
+def test_harness_notes_with_annotation_skipped(tmp_path):
+    """PR #9 Zotero 實測 A2：選取含 PDF 畫線時說明略過，不靜默"""
+    out = _harness(tmp_path, "claude-lit-notes-slides", "--fake-ok", "--select-annotations")
+    assert "略過 1 個不是筆記的項目" in out and "從注釋新增筆記" in out
+    assert '"notes-summary" "NOTE0001" "NOTE0002"' in out
+
+
+@needs_node
+def test_harness_only_annotations(tmp_path):
+    out = _harness(tmp_path, "claude-lit-notes-slides", "--fake-ok", "--select-annotations", "--select-items")
+    assert "選取的是 PDF 畫線" in out and "$ " not in out

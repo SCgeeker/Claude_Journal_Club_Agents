@@ -100,6 +100,19 @@ def _nvidia_default_model(task_type: Optional[str]) -> str:
     return os.getenv("NVIDIA_SLIDES_MODEL") or _NVIDIA_DEFAULT_MODEL
 
 
+_LIMIT_REASONS = {"max_tokens", "length", "max_output_tokens"}
+
+
+def _stopped_at_limit(reason) -> Optional[bool]:
+    """供應商回報的停止原因 → 是否因輸出上限而停止（None = 未回報）。
+
+    Gemini：MAX_TOKENS；Anthropic：max_tokens；OpenAI 相容（OpenAI、OpenRouter、NVIDIA）、Ollama：length。
+    """
+    if reason is None or reason == "":
+        return None
+    return str(reason).lower().rsplit(".", 1)[-1] in _LIMIT_REASONS
+
+
 class SlideMaker:
     """
     投影片生成器
@@ -124,6 +137,8 @@ class SlideMaker:
             api_key: API金鑰（OpenAI/Google/Anthropic用）
             selection_strategy: 模型選擇策略 (balanced/quality_first/cost_first/speed_first)
         """
+        self.last_truncated: Optional[bool] = None  # 上次 call_llm 是否因輸出上限而停止
+
         # 載入 .env 配置（如果可用）
         if CONFIG_LOADER_AVAILABLE:
             load_env_file()
@@ -219,7 +234,10 @@ class SlideMaker:
                        slide_count: int = 15,
                        pdf_content: Optional[str] = None,
                        source_type: Optional[str] = "pdf",
-                       custom_requirements: Optional[str] = None) -> str:
+                       custom_requirements: Optional[str] = None,
+                       max_content_chars: Optional[int] = None,
+                       batched: bool = False,
+                       paper_count: int = 1) -> str:
         """
         生成LLM提示詞
 
@@ -231,6 +249,9 @@ class SlideMaker:
             slide_count: 投影片數量
             pdf_content: PDF內容（可選）
             custom_requirements: 自訂要求（可選）
+            max_content_chars: 來源內容上限（模板 truncate 用；None = 50000（舊來源）、0 = 不截斷）
+            batched: 內容是長論文分批整理後的重點
+            paper_count: 筆記來源涉及的論文數（>1 時要求每篇都涵蓋並比較）
 
         Returns:
             生成的提示詞
@@ -250,7 +271,10 @@ class SlideMaker:
             language=language,
             pdf_content=pdf_content,
             source_type=source_type,
-            custom_requirements=custom_requirements
+            custom_requirements=custom_requirements,
+            max_content_chars=max_content_chars,
+            batched=batched,
+            paper_count=paper_count,
         )
 
         return prompt
@@ -451,7 +475,11 @@ class SlideMaker:
 
         Returns:
             (生成的內容, 使用的provider)
+
+        呼叫後 self.last_truncated 記錄輸出是否因 max_tokens 而停止：
+        True = 達到上限（內容不完整）、False = 正常結束、None = 供應商未回報。
         """
+        self.last_truncated = None
         # 決定使用的provider和model
         actual_model = model
         if provider is None:
@@ -655,6 +683,7 @@ class SlideMaker:
             response.raise_for_status()
 
             result = response.json()
+            self.last_truncated = _stopped_at_limit(result.get('done_reason'))
             return result.get('response', '')
 
         except requests.exceptions.RequestException as e:
@@ -689,6 +718,22 @@ class SlideMaker:
                 model, generation_config=generation_config
             )
             response = model_instance.generate_content(prompt)
+            try:
+                reason = response.candidates[0].finish_reason
+                name = getattr(reason, "name", reason)
+                if isinstance(name, int):  # FinishReason 列舉值：1 STOP、2 MAX_TOKENS
+                    name = {1: "STOP", 2: "MAX_TOKENS"}.get(name, str(name))
+                self.last_truncated = _stopped_at_limit(name)
+            except (AttributeError, IndexError, TypeError):
+                self.last_truncated = None
+            if self.last_truncated:
+                # 達到上限時 response.text 可能拋錯（沒有完整的 part）；盡量取出已生成的部分
+                try:
+                    return response.text
+                except Exception:
+                    return "".join(
+                        getattr(p, "text", "") for p in response.candidates[0].content.parts
+                    )
             return response.text
         except Exception as e:
             raise RuntimeError(f"Google Gemini API call failed: {e}")
@@ -716,6 +761,7 @@ class SlideMaker:
                     {"role": "user", "content": prompt}
                 ]
             )
+            self.last_truncated = _stopped_at_limit(getattr(response.choices[0], "finish_reason", None))
             return response.choices[0].message.content
         except Exception as e:
             raise RuntimeError(f"OpenAI API call failed: {e}")
@@ -746,6 +792,7 @@ class SlideMaker:
                     {"role": "user", "content": prompt}
                 ]
             )
+            self.last_truncated = _stopped_at_limit(getattr(response, "stop_reason", None))
             return response.content[0].text
         except Exception as e:
             raise RuntimeError(f"Anthropic Claude API call failed: {e}")
@@ -797,6 +844,7 @@ class SlideMaker:
             response.raise_for_status()
 
             result = response.json()
+            self.last_truncated = _stopped_at_limit(result['choices'][0].get('finish_reason'))
             return result['choices'][0]['message']['content']
 
         except requests.exceptions.Timeout:
@@ -844,7 +892,9 @@ class SlideMaker:
         try:
             response = requests.post(url, headers=headers, json=data, timeout=timeout)
             response.raise_for_status()
-            message = response.json()['choices'][0]['message']
+            choice = response.json()['choices'][0]
+            self.last_truncated = _stopped_at_limit(choice.get('finish_reason'))
+            message = choice['message']
             # reasoning 模型（如 nemotron-3 系列）content 可能為空、答案在 reasoning_content；
             # content 有實質內容時優先用它（不混入思考過程），否則 fallback reasoning_content。
             content = message.get('content')

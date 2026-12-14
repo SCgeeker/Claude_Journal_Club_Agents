@@ -19,6 +19,7 @@ import re
 from bisect import bisect_right
 from collections import Counter
 from dataclasses import dataclass
+from html.parser import HTMLParser
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -59,6 +60,7 @@ logger = logging.getLogger("claude_lit_workflow.api.zotero")
 
 SUMMARY_TAG = "claude-lit/summary"
 HIGHLIGHT_GUIDE_TAG = "claude-lit/highlight-guide"
+NOTES_SLIDES_TAG = "claude-lit/notes-slides"   # 筆記轉簡報；與摘要筆記分開，互不覆寫
 # 與 zettel 相同的上限（api.prompts._ZETTEL_MAX_CHARS）：整篇論文含討論都能進入挑選範圍
 _GUIDE_MAX_CHARS = 120000
 _ILLEGAL_FILENAME_CHARS = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
@@ -199,11 +201,12 @@ def _inline(text: str) -> str:
     return re.sub("\x00(\\d+)\x00", lambda m: maths[int(m.group(1))], out)
 
 
-def slides_to_note_html(title: str, slides: List[Dict[str, str]], *, provider: str = "") -> str:
+def slides_to_note_html(title: str, slides: List[Dict[str, str]], *, provider: str = "",
+                        heading: str = "簡報摘要") -> str:
     """把 parse_slides 的結果轉成 Zotero 筆記 HTML（標題頁略過，每張投影片一節）。"""
     stamp = datetime.now().strftime("%Y-%m-%d")
     parts = [
-        f"<h1>簡報摘要：{html.escape(title)}</h1>",
+        f"<h1>{html.escape(heading)}：{html.escape(title)}</h1>",
         f"<p><em>claude-lit 生成 · {stamp}{' · ' + html.escape(provider) if provider else ''}"
         f"（AI 產出，請對照原文）</em></p>",
     ]
@@ -264,14 +267,33 @@ def _save_note_state(state: Dict[str, Any]) -> None:
         logger.warning("無法寫入筆記狀態檔 %s：%s", path, e)
 
 
+def note_text_hash(note_html: str) -> str:
+    """筆記正規化後純文字的雜湊：忽略 HTML 結構與空白差異（如 Zotero 編輯器重存加上的外層 div）。"""
+    import hashlib
+
+    text, _ = note_html_to_text(note_html or "")
+    return hashlib.sha256(" ".join(text.split()).encode("utf-8")).hexdigest()
+
+
+def _unchanged_since_write(note: Dict[str, Any], rec: Dict[str, Any]) -> bool:
+    """本工具寫入後沒被人改過：版本號相同，或版本號不同但文字雜湊相同（只是編輯器重存）。"""
+    if note.get("version") == rec.get("version"):
+        return True
+    h = rec.get("text_hash")
+    return bool(h) and note_text_hash(note.get("note") or "") == h
+
+
 def upsert_generated_note(
-    client: ZoteroClient, item_key: str, note_html: str, tag: str
+    client: ZoteroClient, item_key: str, note_html: str, tag: str,
+    *, sources: Optional[List[str]] = None,
 ) -> Tuple[str, bool]:
     """寫入工具生成的筆記；回傳 (筆記 key, 是否為覆寫)。
 
     本工具上次寫入的同類筆記（同書目、同標籤）若版本號仍與當時相同，表示沒被人改過，
     就直接覆寫；改過、找不到紀錄或 Zotero 拒絕（412）時一律另建新筆記，不動人改過的內容。
     寫入後的版本號記在 ~/.claude_lit/zotero_notes.json（可用 CLAUDE_LIT_STATE_DIR 改位置）。
+    sources：產生此筆記的來源筆記 key（筆記轉簡報用）；來源不同時不覆寫、另建新筆記，
+    來源筆記本身也絕不被覆寫。
     """
     state = _load_note_state()
     notes = _zotero_call(client.children, item_key, item_type="note")
@@ -280,8 +302,11 @@ def upsert_generated_note(
         tags = {t.get("tag") for t in note.get("tags") or []}
         if not rec or tag not in tags or rec.get("tag") != tag:
             continue
-        if note.get("version") != rec.get("version"):
+        if sources is not None and (note.get("key") in sources or rec.get("sources") != sources):
+            continue
+        if not _unchanged_since_write(note, rec):
             continue  # 人改過
+        # 以目前版本號送出（Zotero 編輯器重存只改版本、不改文字時也能覆寫）
         if _zotero_call(client.update_note, note["key"], note_html, note["version"]):
             key, updated = note["key"], True
             break
@@ -293,7 +318,9 @@ def upsert_generated_note(
     except ZoteroError:
         version = None
     if version is not None:
-        state[key] = {"parent": item_key, "tag": tag, "version": version}
+        state[key] = {"parent": item_key, "tag": tag, "version": version, "text_hash": note_text_hash(note_html)}
+        if sources is not None:
+            state[key]["sources"] = sources
         _save_note_state(state)
     return key, updated
 
@@ -304,6 +331,253 @@ def save_slides_note(
 ) -> Tuple[str, bool]:
     note_html = slides_to_note_html(title, slides, provider=provider)
     return upsert_generated_note(client, item_key, note_html, SUMMARY_TAG)
+
+
+# ── Zotero 筆記 → 簡報來源 ───────────────────────────────────────────────────
+
+GENERATED_NOTE_TAGS = (SUMMARY_TAG, HIGHLIGHT_GUIDE_TAG, NOTES_SLIDES_TAG)
+_BLOCK_TAGS = {"p", "div", "blockquote", "section", "article", "figure", "figcaption", "table", "hr"}
+
+
+class _NoteText(HTMLParser):
+    """Zotero 筆記 HTML → 純文字：保留標題層級（#）、條列（- / 1.）、數學式（$…$、$$…$$）。"""
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.out: List[str] = []
+        self.lists: List[List[Any]] = []   # [標籤, 下一個編號]
+        self.pre = 0
+        self.images = 0
+
+    def _break(self, n: int = 2):
+        self.out.append("\n" * n)
+
+    def handle_starttag(self, tag, attrs):
+        a = dict(attrs)
+        if re.fullmatch(r"h[1-6]", tag):
+            self._break()
+            self.out.append("#" * int(tag[1]) + " ")
+        elif tag in _BLOCK_TAGS:
+            self._break()
+        elif tag == "br":
+            self._break(1)
+        elif tag in ("ul", "ol"):
+            self.lists.append([tag, 1])
+        elif tag == "li":
+            depth = max(len(self.lists), 1)
+            kind = self.lists[-1] if self.lists else ["ul", 1]
+            mark = f"{kind[1]}. " if kind[0] == "ol" else "- "
+            if kind[0] == "ol":
+                kind[1] += 1
+            self._break(1)
+            self.out.append("  " * (depth - 1) + mark)
+        elif tag == "pre":
+            self.pre += 1
+            self._break()
+        elif tag == "img":
+            self.images += 1
+        elif tag in ("strong", "b"):
+            self.out.append("**")
+        elif tag == "tr":
+            self._break(1)
+        elif tag in ("td", "th"):
+            self.out.append(" | ")
+
+    def handle_endtag(self, tag):
+        if re.fullmatch(r"h[1-6]", tag) or tag in _BLOCK_TAGS:
+            self._break()
+        elif tag in ("ul", "ol"):
+            if self.lists:
+                self.lists.pop()
+            self._break(1)
+        elif tag == "pre":
+            self.pre = max(self.pre - 1, 0)
+            self._break()
+        elif tag in ("strong", "b"):
+            self.out.append("**")
+
+    def handle_data(self, data):
+        self.out.append(data if self.pre else re.sub(r"\s+", " ", data))
+
+    def text(self) -> str:
+        raw = "".join(self.out).replace("****", "")
+        lines = [ln.rstrip() for ln in raw.split("\n")]
+        # 行首的多餘空白（條列縮排以外）去掉
+        lines = [ln if re.match(r"^ *(?:- |\d+\. )", ln) else ln.strip() for ln in lines]
+        text = "\n".join(lines)
+        return re.sub(r"\n{3,}", "\n\n", text).strip()
+
+
+def note_html_to_text(note_html: str) -> Tuple[str, int]:
+    """回傳 (純文字, 圖片數)。"""
+    parser = _NoteText()
+    parser.feed(note_html or "")
+    parser.close()
+    return parser.text(), parser.images
+
+
+@dataclass
+class NoteSource:
+    """一則來源筆記與它所屬的書目。"""
+
+    key: str
+    parent_key: Optional[str]
+    label: str          # 出處：作者 (年份). 題名；獨立筆記為筆記標題
+    title: str          # 書目題名（獨立筆記為筆記第一行）
+    html: str = ""      # 筆記原始 HTML（筆記轉摘要解析畫線引文用）
+    generated: bool = False   # 本工具產生的筆記（帶 GENERATED_NOTE_TAGS），筆記轉摘要標為「AI 摘要」
+
+
+@dataclass
+class NotesInput:
+    title: str
+    text: str
+    note_keys: List[str]
+    parent_key: Optional[str]          # 第一個有書目的筆記所屬書目（存成 Zotero 筆記的位置）
+    warnings: List[str]
+    sources: List[NoteSource]
+    paper_count: int = 1               # 涉及的書目數（獨立筆記各算一篇）
+
+    @property
+    def multi_paper(self) -> bool:
+        return self.paper_count > 1
+
+
+def _is_unedited_generated(note: Dict[str, Any]) -> bool:
+    """本工具產生、且寫入後沒被人改過（版本號或文字雜湊相同）；沒有寫入紀錄時保守視為未編修。"""
+    tags = {t.get("tag") for t in note.get("tags") or []}
+    tag = next((t for t in GENERATED_NOTE_TAGS if t in tags), None)
+    if not tag:
+        return False
+    rec = _load_note_state().get(note.get("key", ""))
+    if rec and rec.get("version") is not None:
+        return _unchanged_since_write(note, rec)
+    return True
+
+
+def _first_author(item: Dict[str, Any]) -> str:
+    authors = [c for c in item.get("creators") or [] if c.get("creatorType", "author") == "author"]
+    if not authors:
+        return ""
+    last = authors[0].get("lastName") or authors[0].get("name") or ""
+    if len(authors) == 2:
+        last += " & " + (authors[1].get("lastName") or authors[1].get("name") or "")
+    elif len(authors) > 2:
+        last += " et al."
+    return last
+
+
+def paper_label(item: Dict[str, Any]) -> str:
+    """出處標題：作者 (年份). 題名。"""
+    author, year, title = _first_author(item), _year(item), item.get("title") or item.get("key", "")
+    head = " ".join(x for x in (author, f"({year})" if year else "") if x)
+    return f"{head}. {title}" if head else title
+
+
+def read_zotero_notes(refs: List[str], client: ZoteroClient) -> NotesInput:
+    """讀取一則或多則 Zotero 筆記（依指定順序），轉成簡報來源文字。不讀 PDF。
+
+    筆記來自多篇論文時，主題列出所有論文，每篇的筆記前加上出處標題（作者、年份、題名），
+    同一篇的筆記排在一起（依各篇第一則筆記的選取順序）。
+
+    Raises:
+        ZoteroError: key 無效、不是筆記，或筆記沒有文字
+    """
+    from claude_lit.integrations.zotero_client import parse_item_ref
+
+    texts: Dict[str, List[str]] = {}
+    order: List[str] = []          # 各篇（書目 key 或獨立筆記 key）首次出現的順序
+    sources: List[NoteSource] = []
+    keys: List[str] = []
+    warnings: List[str] = []
+    parents: Dict[str, Dict[str, Any]] = {}
+    for ref in refs:
+        key = parse_item_ref(ref)
+        if not key:
+            raise ZoteroError(
+                f"「{ref}」不是 Zotero 筆記的 key",
+                hint="請給 8 碼的筆記 key 或 zotero://select 連結（在 Zotero 選取筆記後執行右鍵動作即可）",
+            )
+        if key in keys:
+            continue
+        note = _zotero_call(client.get_item, key)
+        if note.get("itemType") != "note":
+            raise ZoteroError(
+                f"{key} 不是筆記（類型：{note.get('itemType') or '未知'}）",
+                hint="請選取 Zotero 筆記；要從書目的 PDF 產生簡報請改用 --zotero",
+            )
+        text, images = note_html_to_text(note.get("note") or "")
+        if not text.strip():
+            raise ZoteroError(f"筆記 {key} 沒有文字內容", hint="請先在筆記中寫下內容，或改選其他筆記")
+        if images:
+            warnings.append(f"筆記 {key} 含 {images} 張圖片，無法讀取，輸出不含圖片內容")
+        if _is_unedited_generated(note):
+            warnings.append(
+                f"筆記 {key} 是本工具產生、尚未編修的筆記；摘要的摘要會放大錯誤，建議先對照原文編修再使用"
+            )
+        parent = note.get("parentItem")
+        first_line = text.splitlines()[0].lstrip("#").strip()
+        if parent and parent not in parents:
+            try:
+                parents[parent] = _zotero_call(client.get_item, parent)
+            except ZoteroError:
+                parents[parent] = {"key": parent}
+        generated = bool({t.get("tag") for t in note.get("tags") or []} & set(GENERATED_NOTE_TAGS))
+        if parent:
+            item = parents[parent]
+            src = NoteSource(key, parent, paper_label(item), item.get("title") or first_line or key,
+                             note.get("note") or "", generated)
+        else:
+            src = NoteSource(key, None, first_line or key, first_line or key, note.get("note") or "", generated)
+        group = parent or key
+        if group not in texts:
+            texts[group] = []
+            order.append(group)
+        texts[group].append(text)
+        sources.append(src)
+        keys.append(key)
+
+    by_group = {s.parent_key or s.key: s for s in reversed(sources)}   # 各篇第一則筆記
+    parent_key = next((s.parent_key for s in sources if s.parent_key), None)
+    if len(order) == 1:
+        title = sources[0].title
+        body = "\n\n---\n\n".join(texts[order[0]])
+    else:
+        title = "；".join(by_group[g].label for g in order)
+        body = "\n\n".join(
+            f"# 論文 {i}：{by_group[g].label}\n\n" + "\n\n---\n\n".join(texts[g])
+            for i, g in enumerate(order, 1)
+        )
+    return NotesInput(title, body, keys, parent_key, warnings, sources, len(order))
+
+
+def notes_slides_html(title: str, slides: List[Dict[str, str]], notes: "NotesInput",
+                      *, provider: str = "") -> str:
+    """筆記轉簡報的 Zotero 筆記：簡報內容之後列出來源筆記與論文。"""
+    body = slides_to_note_html(title, slides, provider=provider, heading="簡報（由筆記產生）")
+    items = "".join(
+        f"<li>{html.escape(s.label)}（筆記 {html.escape(s.key)}）</li>" for s in notes.sources
+    )
+    return body + f"\n<h2>來源筆記</h2>\n<ul>{items}</ul>"
+
+
+def save_notes_slides_note(
+    client: ZoteroClient, notes: "NotesInput", title: str, slides: List[Dict[str, str]],
+    *, provider: str = "",
+) -> Tuple[Optional[str], bool, Optional[str]]:
+    """存成第一個有書目的來源筆記所屬書目的子筆記。回傳 (筆記 key, 是否覆寫, 警告)。
+
+    使用獨立標籤，不覆寫摘要筆記；只在來源筆記相同且上次產生的筆記沒被編修時覆寫，
+    其餘情況另建新筆記。來源筆記本身不會被修改。
+    """
+    if not notes.parent_key:
+        return None, False, "來源都是獨立筆記（沒有所屬書目），只產生簡報檔，未存成 Zotero 筆記"
+    note_html = notes_slides_html(title, slides, notes, provider=provider)
+    key, updated = upsert_generated_note(
+        client, notes.parent_key, note_html, NOTES_SLIDES_TAG,
+        sources=list(notes.note_keys),
+    )
+    return key, updated, None
 
 
 # ── 1b：畫線候選提示 ──────────────────────────────────────────────────────────
@@ -533,6 +807,39 @@ def _page_list(pages: List[int]) -> str:
     return "、".join(str(p) for p in pages[:10]) + ("…" if len(pages) > 10 else "")
 
 
+# 字型無法解碼時 pdfplumber 輸出 (cid:N)；佔比過高的 PDF 比照掃描檔停止
+_CID = re.compile(r"\(cid:\d+\)")
+_CID_ERROR_SHARE = 0.2
+_CID_WARN_SHARE = 0.02
+
+def undecodable_share(text: str) -> float:
+    """無法解碼的字形佔全部字形的比例。
+
+    一個 (cid:N) 算一個字形（不以其字串長度計，否則比例會被放大約 9 倍）；
+    分母 = 去掉代碼與空白後的字元數 + 代碼數。
+    """
+    if not text:
+        return 0.0
+    codes = len(_CID.findall(text))
+    if not codes:
+        return 0.0
+    readable = len(re.sub(r"\s+", "", _CID.sub("", text)))
+    return codes / (readable + codes)
+
+
+def _check_undecodable(text: str) -> Optional[str]:
+    """佔比過高 → ExtractionError；少量 → 回傳警告文字。"""
+    share = undecodable_share(text)
+    if share >= _CID_ERROR_SHARE:
+        raise ExtractionError(
+            f"PDF 的字型無法解碼（{share:.0%} 的文字是 (cid:N) 亂碼），無法取得可用的全文",
+            hint="請改用出版社的其他版本 PDF，或在 Zotero 重新下載原生 PDF",
+        )
+    if share >= _CID_WARN_SHARE:
+        return f"PDF 有 {share:.0%} 的文字因字型無法解碼而成為 (cid:N) 亂碼，相關段落可能缺漏"
+    return None
+
+
 def extract_pdf(pdf_path: Path, max_pages: Optional[int] = None) -> ExtractedPDF:
     """逐頁抽取 PDF 文字（版面感知），回傳全文、頁碼區段表與版面警告。
 
@@ -563,6 +870,8 @@ def extract_pdf(pdf_path: Path, max_pages: Optional[int] = None) -> ExtractedPDF
     except Exception as e:
         raise ExtractionError(f"PDF 抽取失敗：{e}", hint="請確認 PDF 未加密且非純掃描影像") from e
 
+    cid_warning = _check_undecodable("\n".join(m + "\n" + a for m, a in parts))
+
     chunks: List[str] = []
     page_map: PageMap = []
     pos = 0
@@ -580,6 +889,8 @@ def extract_pdf(pdf_path: Path, max_pages: Optional[int] = None) -> ExtractedPDF
             add(aside, i)
 
     warnings: List[str] = []
+    if cid_warning:
+        warnings.append(cid_warning)
     if draft:
         warnings.append(draft[1])
     covers = [i for i, lay in enumerate(layouts, 1) if lay.cover]
@@ -589,7 +900,7 @@ def extract_pdf(pdf_path: Path, max_pages: Optional[int] = None) -> ExtractedPDF
     if unsure:
         warnings.append(
             f"第 {_page_list(unsure)} 頁版面無法可靠判定，可能有欄序交錯；"
-            "這些頁的候選仍保留，引文若斷句異常請對照 PDF"
+            "這些頁的文字仍保留，若斷句異常請對照 PDF"
         )
     return ExtractedPDF("\n\n".join(chunks), page_map, warnings, layouts, draft[0] if draft else None)
 
@@ -1254,7 +1565,14 @@ def _guard_foreign_folder(index_path: Path, card_dir: Path, safe_key: str) -> No
 
 
 def _write_profile_cards(request, profile, src, cite_key, anns, all_keys, warnings, emit) -> ZoteroCardsResult:
-    """vault profile：主筆記 + cards/{citekey}-NNN.md；以卡片 frontmatter 的 zotero_annotation 對應標注。"""
+    """vault profile：主筆記 + cards/{citekey}-NNN.md。
+
+    編號以卡片編號紀錄（card_numbers，不隨輸出資料夾搬走）為準；輸出資料夾中帶 zotero_annotation
+    的既有卡片會先併入紀錄（相容先前直接寫進 vault 的卡片）。已編號的標注：卡片在輸出資料夾就保留，
+    不在（已複製到 vault 後移走）就不重建；`force` 才以原編號重新輸出。新標注接在最大編號之後。
+    """
+    from . import card_numbers
+
     safe_key = _safe_filename(cite_key)
     base = resolve_base(profile, request.output_dir)
     index_path = base / profile.main_note.format(citekey=safe_key)
@@ -1263,34 +1581,41 @@ def _write_profile_cards(request, profile, src, cite_key, anns, all_keys, warnin
     _guard_foreign_folder(index_path, card_dir, safe_key)
 
     card_tpl = _load_template(profile.card_template)
-    card_dir.mkdir(parents=True, exist_ok=True)
     today = datetime.now().strftime("%Y-%m-%d")
 
+    reg = card_numbers.load(src.item_key)
+    reg["citekey"], reg["title"] = cite_key, src.title
     num_pat = re.compile(rf"^{re.escape(safe_key)}-(\d{{3,}})\.md$")
-    by_ann: Dict[str, Path] = {}
-    max_no = 0
-    for p in card_dir.glob(f"{safe_key}-*.md"):
-        m = num_pat.match(p.name)
-        if m:
-            max_no = max(max_no, int(m.group(1)))
-        ann_key = _read_fm(p).get("zotero_annotation")
-        if ann_key:
-            by_ann[str(ann_key)] = p
+    found = {k: v for k, v in card_numbers.scan_files(card_dir.glob("*.md")).items()
+             if num_pat.match(v["path"].name)}
+    _, conflicts = card_numbers.merge(reg, found)
+    if conflicts:
+        warnings.append(f"{len(conflicts)} 張輸出資料夾中的卡片編號與編號紀錄不一致（以紀錄為準）："
+                        + "；".join(conflicts[:3]))
 
     emit(ProgressEvent(stage="write", message=f"正在寫入 {len(anns)} 張卡片...", total=len(anns)))
     card_files: List[str] = []
-    created = updated = skipped = 0
+    new_cards: List[str] = []
+    created = updated = skipped = delivered = 0
+    card_dir.mkdir(parents=True, exist_ok=True)
     for att, ann in anns:
         f = _card_fields(request, src, cite_key, ann, today)
-        path = by_ann.get(ann["key"])
-        if path is None:
-            max_no += 1
-            path = card_dir / f"{safe_key}-{max_no:03d}.md"
-            by_ann[ann["key"]] = path
-        elif not request.force:
-            skipped += 1
-            card_files.append(str(path.resolve()))
-            continue
+        rec = reg["cards"].get(ann["key"])
+        if rec is None:
+            number = card_numbers.assign(reg, ann["key"], label=f["label"], quote=f["text"], page=f["page"],
+                                         comment=f["comment"])
+            path = card_dir / f"{safe_key}-{number:03d}.md"
+            new_cards.append(path.stem)
+        else:
+            path = card_dir / f"{safe_key}-{rec['number']:03d}.md"
+            if not request.force:
+                if path.exists():
+                    skipped += 1
+                    card_files.append(str(path.resolve()))
+                else:
+                    delivered += 1      # 已交付（複製到 vault 後移走），不重建
+                continue
+            rec.update(label=f["label"], quote=f["text"], page=f["page"], comment=f["comment"])
         existed = path.exists()
         fm = {"title": f["fm"]["title"], "description": f["text"] or None}
         fm.update({k: v for k, v in f["fm"].items() if k != "title"})
@@ -1301,31 +1626,37 @@ def _write_profile_cards(request, profile, src, cite_key, anns, all_keys, warnin
         ).strip() + "\n")
         card_files.append(str(path.resolve()))
         updated, created = (updated + 1, created) if existed else (updated, created + 1)
+    registry_file = card_numbers.save(reg)
 
-    orphans = sorted(str(p.resolve()) for k, p in by_ann.items() if k not in all_keys)
+    orphans = []
+    for k, rec in sorted(reg["cards"].items(), key=lambda kv: kv[1]["number"]):
+        if k not in all_keys:
+            p = card_dir / f"{safe_key}-{rec['number']:03d}.md"
+            orphans.append(str(p.resolve()) if p.exists() else p.stem)
     if orphans:
-        warnings.append(f"{len(orphans)} 張卡片在 Zotero 已無對應標注（未刪除，請人工處理）")
+        warnings.append(f"{len(orphans)} 張卡片在 Zotero 已無對應標注（未刪除，編號不會重用，請人工處理）")
 
-    # 主筆記清單 = cards/ 內全部編號卡片（含先前以其他顏色條件產生的）
+    # 主筆記清單 = 編號紀錄中的全部卡片（含已交付、不在輸出資料夾的）；卡片在場時以卡片的標題為準
     entries = []
-    for p in sorted(card_dir.glob(f"{safe_key}-*.md"), key=lambda p: (len(p.stem), p.stem)):
-        if not num_pat.match(p.name):
-            continue
-        fm = _read_fm(p)
+    for k, rec in sorted(reg["cards"].items(), key=lambda kv: kv[1]["number"]):
+        name = f"{safe_key}-{rec['number']:03d}"
+        fm = _read_fm(card_dir / f"{name}.md") if (card_dir / f"{name}.md").exists() else {}
         entries.append({
-            "name": p.stem,
-            "label": fm.get("title") or p.stem,
-            "quote": fm.get("description") or "",
-            "page": fm.get("page"),
+            "name": name,
+            "label": fm.get("title") or rec.get("label") or name,
+            "quote": fm.get("description") or rec.get("quote") or "",
+            "page": fm.get("page") or rec.get("page"),
+            "comment": rec.get("comment") or "",
         })
     _write_main_note(profile, index_path, src, cite_key, entries, today)
 
     vault = vault_name(profile)
     return ZoteroCardsResult(
         output_dir=str(index_path.parent.resolve()), index_file=str(index_path.resolve()),
-        card_files=card_files, created=created, updated=updated, skipped=skipped, cite_key=cite_key,
+        card_files=card_files, created=created, updated=updated, skipped=skipped, delivered=delivered,
+        new_cards=new_cards, cite_key=cite_key,
         zotero_item_key=src.item_key, title=src.title, orphans=orphans, warnings=warnings,
-        profile=profile.name,
+        profile=profile.name, staging=profile.staging, numbering_file=str(registry_file),
         open_uri=obsidian_open_uri(vault, index_path, vault_root(profile)) if vault else None,
     )
 

@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """Zotero 連線（本機 Local API 為主，Web API 為寫入備援）
 
-讀取一律走 Zotero 桌面版的 Local API（http://localhost:23119/api/），不需金鑰，
+讀取一律走 Zotero 桌面版的 Local API（http://127.0.0.1:23119/api/；不用 localhost：Windows 上會先試 IPv6，每次查詢多約 2 秒），不需金鑰，
 資料就是使用者正在用的那個文獻庫，不必匯出 .bib。
 
 寫入（建立子筆記）兩條路，依序嘗試：
@@ -22,7 +22,7 @@ from urllib.request import url2pathname
 
 import requests
 
-DEFAULT_LOCAL_URL = "http://localhost:23119"
+DEFAULT_LOCAL_URL = "http://127.0.0.1:23119"   # localhost 在 Windows 每次查詢約慢 2 秒（先試 IPv6）
 WEB_API_URL = "https://api.zotero.org"
 
 _ITEM_KEY_PAT = re.compile(r"^[A-Z0-9]{8}$")
@@ -69,7 +69,7 @@ class ZoteroClient:
     """Zotero Local API / Web API 的最小客戶端。
 
     Args:
-        local_url: Zotero 桌面版位址（預設 env `ZOTERO_LOCAL_URL` 或 localhost:23119）
+        local_url: Zotero 桌面版位址（預設 env `ZOTERO_LOCAL_URL` 或 127.0.0.1:23119）
         local_api_key: Local API 寫入金鑰（預設 env `ZOTERO_LOCAL_API_KEY`）
         web_api_key / library_id: Web API 寫入備援（預設 env `ZOTERO_API_KEY` / `ZOTERO_LIBRARY_ID`）
         session: 可注入的 requests.Session（測試用）
@@ -152,6 +152,18 @@ class ZoteroClient:
         params = {"itemType": item_type} if item_type else None
         raw = self._get_json(f"items/{key}/children", params=params)
         return [r.get("data", r) for r in raw]
+
+    def get_items(self, keys: List[str], item_type: Optional[str] = None) -> List[Dict[str, Any]]:
+        """一次取多筆（`itemKey=` 每批最多 50 筆）。標注須帶 item_type="annotation"。"""
+        out: List[Dict[str, Any]] = []
+        keys = list(dict.fromkeys(k for k in keys if k))
+        for i in range(0, len(keys), 50):
+            params: Dict[str, Any] = {"itemKey": ",".join(keys[i:i + 50])}
+            if item_type:
+                params["itemType"] = item_type
+            raw = self._get_json("items", params=params)
+            out.extend(r.get("data", r) for r in raw)
+        return out
 
     def search(self, query: str) -> List[Dict[str, Any]]:
         raw = self._get_json("items", params={"q": query, "qmode": "everything"})

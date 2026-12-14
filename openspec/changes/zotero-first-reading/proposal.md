@@ -37,7 +37,32 @@
 - `slides --from-note NOTE [NOTE ...]`：以一則或多則 Zotero 筆記為唯一來源，不讀 PDF。MCP 的 `generate_slides` 加上對應參數 `zotero_notes`。
 - 右鍵動作新增「claude-lit：筆記轉簡報檔」：在 Zotero 選取筆記後執行，彈窗顯示輸出檔位置。
 - 來源是本工具產生且未經編修的筆記（摘要、畫線候選）時，發警告建議先編修，因為摘要的摘要會放大錯誤。
-- 只產生簡報檔，不寫回 Zotero，以免覆寫既有摘要筆記。
+- 筆記來自多篇論文時，主題列出所有論文、每篇加上出處標題，提示詞要求每篇都涵蓋並比較（2026-12-13 實測：未標出處時只寫了第一篇）。
+- **修訂（2026-12-13 維護者）**：原訂「只產生簡報檔，不寫回 Zotero」改為：`--zotero-note`（右鍵動作預設）時也存成第一個有書目的來源筆記所屬書目的子筆記。使用獨立標籤 `claude-lit/notes-slides`，不覆寫摘要筆記、不修改來源筆記；來源相同且未編修才覆寫，否則另建。
+
+### 3a. 筆記轉摘要（2026-12-13 第二輪實測，取代右鍵的筆記轉簡報檔）
+實測：以畫線筆記產生的簡報把 Bocanegra-2022 的結論對調（同時呈現→析取、依序呈現→合取被寫反）、年份寫錯、補出筆記沒有的段落。原因是簡報模板與 15 張、comprehensive 迫使模型填充；換更強的模型不是解法。
+- 新增 `zotero-lit notes-summary NOTE... [--note]`（MCP `zotero_notes_summary`），不套簡報模板：重點數隨畫線多寡；每個重點附逐字引文與頁碼（跨篇附出處），分開呈現轉述、論文說的與「我的註解」；沒畫線的部分只列為「尚未畫線」。
+- 引文沿用 grounding checker 逐字比對來源筆記，對不上的重點捨棄並註明數量，全數捨棄時報錯、不寫筆記。
+- 右鍵動作改名「claude-lit：筆記轉摘要」（key `claude-lit-notes-slides` 與標籤 `claude-lit/notes-slides` 不變），Zotero 筆記標題「摘要（由筆記產生）」，另存 Markdown 到 `output/notes_summary/`。
+- `slides --from-note` 保留，但每次提醒內容可能超出筆記。
+
+### 3c. 轉成卡片輸出到專案 output/，編號穩定（2026-12-13 第二輪實測）
+- 右鍵「轉成卡片」預設改用新的 `staging` profile：輸出到 `output/zotero_cards/{citekey}/`（ACT 格式），不需設定 vault 路徑；由人把新卡複製到 vault。`act`、`ideaverse` 照舊供 CLI 使用。`--open-obsidian` 對 staging 無作用，產生匯入檔時說明。
+- 卡片編號記在不隨卡片資料夾搬走的編號紀錄（`~/.claude_lit/card_numbers/{item_key}.json`）：含標題、引文、頁碼，主筆記清單由紀錄產生；已交付（不在輸出資料夾）的卡片不重建，`--force` 以原編號重出；編號只增不減。
+- `zotero-lit import-numbers DIR`：從既有資料夾（如 vault 的論文資料夾）匯入編號，唯讀。
+- 彈窗顯示輸出資料夾、新卡編號，並提醒只複製新卡、已編修的主筆記只更新卡片清單區。
+
+### 3d. 第三輪複測（2026-12-13）
+- 筆記轉摘要漏掉全部讀者註解：Zotero 10「從注釋新增筆記」把註解放在畫線之後的獨立段落。改以 annotationKey 向 Zotero 取註解對應段落，查不到時退回相鄰段落；模型沒採用的畫線與註解由程式列在最後，註解不會因模型取捨而消失。
+- 重點改為依主題歸納；比較的依據須涵蓋兩篇論文；AI 產生的來源筆記標為「AI 摘要」。
+- act 格式卡片（`act`、`ideaverse`、`staging` 共用）只留讀者內容：畫線原文、原樣註解、出處行；主筆記的「概念網絡圖」「Connection Gear」標題保留、內容留空（第四輪更正：vault 審閱腳本以它們定位）。既有卡片不動，`--force` 才以新模板重出。
+- 轉述核對（第四輪補充，維護者同意）：7 次中有 2 次轉述把條件與結果寫反，但引文正確，逐字比對抓不到。產生後另呼叫一次模型逐點核對轉述與引文；不符者重寫一次再核對，仍不符就略去轉述、只留引文與註解；比較也核對；核對失敗則標為未經核對。
+- Local API 預設位址改為 `127.0.0.1`（Windows 上 `localhost` 每次查詢約慢 2 秒）；註解以 `itemKey=` 批次查詢。
+
+### 3b. 簡報格式（2026-12-13 維護者補充）
+- 去除 Q&A、致謝、提問等結尾頁：提示詞禁止、解析後移除、Markdown 模板不再附加 Thank You。
+- `slides` 預設詳細程度改為 `comprehensive`（CLI、API、MCP、右鍵動作；`zettel` 不變），輸出上限提高到 32,000 token。
 
 ### 4. `slides-prompt` 退役
 標示停止開發；指定 `zotero_item` 時直接報錯，說明改用 `generate_slides`，不再回傳沒有論文內容的提示詞。
@@ -57,7 +82,8 @@
 
 ## Impact
 
-- 修改：`api/slides.py`、`api/models.py`、`api/prompts.py`、`api/zotero_actions.py`、`resources/zotero_actions/action.js`、`cli/slides.py`、`cli/zettel.py`、`mcp_server/server.py`、README（雙語）、`usage_guide.jinja2`
+- 新增：`api/notes_summary.py`、`api/card_numbers.py`、`templates/prompts/notes_summary_template.jinja2`
+- 修改：`api/slides.py`、`api/models.py`、`api/prompts.py`、`api/zotero.py`、`api/vault_profiles.py`、`config/vault_profiles.yaml`、`api/zotero_actions.py`、`resources/zotero_actions/action.js`、`cli/slides.py`、`cli/zettel.py`、`mcp_server/server.py`、README（雙語）、`usage_guide.jinja2`
 - 成本：一般長論文送進模型的文字最多約 2.4 倍；批次處理另加每批一次與合併一次的呼叫。用筆記產生簡報的用量則很低。
 - 風險：批次整理可能漏掉跨批的論證，合併時須保留各批的順序與章節。
-- **未驗證**：Actions & Tags 在選取筆記時是否會顯示條目選單、傳入的 `items` 是否含筆記，需本機實測；不行時仍可用指令與 MCP。
+- 已驗證（2026-12-13，Zotero 10.0.10）：選取筆記可執行右鍵動作。選取範圍含 PDF 畫線時 Zotero 不會建立外掛選單，動作根本不執行；README 註明先用「從注釋新增筆記」。

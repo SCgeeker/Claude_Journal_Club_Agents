@@ -47,7 +47,7 @@ class TestGenerateSlides:
         req = SlideRequest(topic="t", output_path=tmp_path / "o.md")
         result = generate_slides(req)
         assert result.style == "modern_academic"
-        assert result.detail == "standard"
+        assert result.detail == "comprehensive"   # 2026-12-13 預設改為最詳細
         assert result.language == "chinese"
         assert result.preview  # llm 輸出預覽非空
 

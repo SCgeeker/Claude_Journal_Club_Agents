@@ -3,12 +3,30 @@
 # 載入順序：cwd 的 config/vault_profiles.yaml > 套件內建。
 # base_dir 可用 ${VAR} 讀環境變數（.env 也算）；--out 會取代 base_dir。
 # 路徑樣式中的 {citekey} 會換成該書目的 citekey。
-# 卡片檔名為 {citekey}-NNN.md（連續編號）；以卡片 frontmatter 的 zotero_annotation 對應 Zotero 標注，
-# 重跑時新畫線接在最大編號之後，既有卡片不重新編號。
+# 卡片檔名為 {citekey}-NNN.md（連續編號）。編號記在卡片編號紀錄（~/.claude_lit/card_numbers/{item_key}.json，
+# 不隨卡片資料夾搬走）：重跑時新畫線接在最大編號之後，既有卡片不重新編號，刪除過的編號不重用；
+# 已編號、但卡片已不在輸出資料夾（複製到 vault 後移走）的不重建，--force 才以原編號重新輸出。
+# 既有卡片（如 vault 中的論文資料夾）可用 zotero-lit import-numbers DIR 匯入編號（唯讀）。
 #
 # default 保留舊行為（卡片與 {citekey}-index.md 同層），不需設定。
 
 profiles:
+  staging:
+    # 右鍵動作「轉成卡片」的預設：輸出到專案 output/（ACT 格式），由人把新卡複製到 vault；不需設定 vault 路徑
+    base_dir: "output/zotero_cards"
+    staging: true
+    main_note: "{citekey}/{citekey}.md"
+    cards_dir: "{citekey}/cards"
+    main_template: "templates/markdown/zotero_act_main.jinja2"
+    card_template: "templates/markdown/zotero_act_card.jinja2"
+    main_frontmatter:
+      tags:
+        - concept/anno
+      annotated: true
+      conn: []
+      geared: false
+      imported_from: zotero
+
   act:
     # ProgramVerse / ACT 結構：ACT/0️⃣Annotation/{citekey}/{citekey}.md + cards/
     base_dir: "${PROGRAMVERSE_DIR}/ACT/0️⃣Annotation"

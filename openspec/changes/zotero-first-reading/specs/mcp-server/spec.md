@@ -12,3 +12,10 @@
 #### Scenario: 以 Zotero 書目呼叫 generate_slides
 - **WHEN** client 以 `zotero_item` 呼叫 `generate_slides`
 - **THEN** `warnings` 不含停止開發的提示
+
+### Requirement: MCP 筆記轉摘要
+MCP MUST 提供 `zotero_notes_summary` 工具，參數與 `zotero-lit notes-summary` 對應（`zotero_notes`、`zotero_note`、`language`、`output_path` 等），回傳重點、捨棄數、比較、尚未畫線與 Zotero 筆記 key。以 `zotero_notes` 呼叫 `generate_slides` 時，`warnings` MUST 提醒內容可能超出筆記。
+
+#### Scenario: 工具可被發現
+- **WHEN** client 列出工具
+- **THEN** 清單含 `zotero_notes_summary`

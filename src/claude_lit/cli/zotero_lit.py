@@ -5,6 +5,8 @@
     uv run zotero-lit auth                       # Zotero 10+：申請 local API 寫入金鑰
     uv run zotero-lit highlights ITEM [--note]   # 畫線候選提示（可存成 Zotero 筆記）
     uv run zotero-lit cards ITEM... [--out DIR] [--profile act]   # Zotero 畫線 → Markdown 卡片
+    uv run zotero-lit notes-summary NOTE... [--note]             # 筆記轉摘要（每個重點附逐字引文）
+    uv run zotero-lit import-numbers DIR [--item KEY]            # 從既有卡片資料夾匯入編號（唯讀）
     uv run zotero-lit actions [--uv PATH] [--out FILE]           # 產生 Actions & Tags 右鍵動作匯入檔
 
 加 --json 時進度寫到 stderr，stdout 只輸出一行結果 JSON（給 Zotero Actions & Tags 腳本用）。
@@ -26,8 +28,10 @@ except Exception:
 from claude_lit.api import (
     HighlightGuideRequest,
     LitWorkflowError,
+    NotesSummaryRequest,
     ZoteroCardsRequest,
     generate_highlight_guide,
+    generate_notes_summary,
     generate_zotero_cards,
 )
 from claude_lit.api.progress import ProgressEvent
@@ -139,6 +143,52 @@ def cmd_cards(args) -> int:
     return 1 if failed else 0
 
 
+def _summary_request(args) -> NotesSummaryRequest:
+    return NotesSummaryRequest(
+        zotero_notes=args.note_keys,
+        zotero_note=args.note,
+        output_path=args.output,
+        language=args.language,
+        custom_requirements=args.custom,
+        provider=args.llm_provider,
+        model=args.model,
+    )
+
+
+def cmd_notes_summary(args) -> int:
+    if args.json:
+        def run(_item):
+            r = generate_notes_summary(_summary_request(args), progress=_print_progress)
+            return r.model_dump(mode="json")
+        return script_io.run_json("notes-summary", [",".join(args.note_keys)], run)
+    r = generate_notes_summary(_summary_request(args), progress=_print_progress)
+    print(f"\n✅ 摘要 {len(r.points)} 個重點（來源摘錄 {r.excerpts} 則；"
+          f"捨棄 {r.dropped} 個引文對不上來源筆記的重點）")
+    print(f"🔎 轉述核對：通過 {r.checked}（含重寫後通過 {r.rewritten}）、略去轉述 {r.omitted}、未經核對 {r.unchecked}")
+    print(f"📄 {r.output_file}")
+    if r.zotero_note_key:
+        action = "覆寫上次未編輯的筆記" if r.zotero_note_updated else "新建筆記"
+        print(f"🗒️  Zotero 筆記 {r.zotero_note_key}（{action}，書目 {r.zotero_item_key}）")
+    if r.uncovered:
+        print("📌 尚未畫線：" + "、".join(r.uncovered))
+    for w in r.warnings:
+        print(f"⚠️  {w}")
+    return 0
+
+
+def cmd_import_numbers(args) -> int:
+    from claude_lit.api.card_numbers import import_numbers
+
+    info = import_numbers(args.folder, args.item)
+    print(f"✅ 已匯入 {info['imported']} 張卡片的編號（資料夾中找到 {info['found']} 張；只讀取，未修改任何檔案）")
+    print(f"   書目 {info['item_key']}，目前最大編號 {info['max_number']:03d}；新畫線會從 "
+          f"{info['max_number'] + 1:03d} 開始")
+    print(f"📒 編號紀錄：{info['registry']}")
+    for c in info["conflicts"]:
+        print(f"⚠️  {c}")
+    return 0
+
+
 def cmd_actions(args) -> int:
     from claude_lit.api.zotero_actions import write_actions_file
 
@@ -147,6 +197,8 @@ def cmd_actions(args) -> int:
     print(f"✅ 已產生右鍵動作匯入檔：{info['output_file']}")
     print(f"   專案位置：{info['repo']}")
     print(f"   uv：{info['uv'] or '執行時自動尋找（使用者資料夾的 .local/bin → 系統 PATH）'}")
+    print(f"   轉成卡片：profile {info['profile']}"
+          + ("（輸出到專案 output/zotero_cards/，再把新卡複製到 vault）" if info["profile"] == "staging" else ""))
     for w in info["warnings"]:
         print(f"⚠️  {w}")
     print("\n匯入步驟：")
@@ -160,7 +212,12 @@ def cmd_actions(args) -> int:
 
 def _print_cards(result) -> None:
     print(f"\n✅ {result.title}（{result.cite_key}）")
-    print(f"   新增 {result.created}、覆寫 {result.updated}、保留既有 {result.skipped}")
+    print(f"   新增 {result.created}、覆寫 {result.updated}、保留既有 {result.skipped}"
+          + (f"、已交付未重建 {result.delivered}" if result.delivered else ""))
+    if result.new_cards:
+        print("   新卡：" + "、".join(result.new_cards))
+    if result.staging and result.new_cards:
+        print("💡 只把新卡複製到 vault；主筆記若已編修，只更新卡片清單區（勿整檔覆蓋）")
     print(f"📁 {result.output_dir}")
     print(f"📑 索引：{result.index_file}")
     for w in result.warnings:
@@ -210,14 +267,36 @@ def build_parser() -> argparse.ArgumentParser:
     p_cards.add_argument("--json", action="store_true", help="stdout 只輸出一行結果 JSON（給腳本用）")
     p_cards.set_defaults(func=cmd_cards)
 
+    p_ns = sub.add_parser(
+        "notes-summary", help="筆記轉摘要：只根據 Zotero 筆記，每個重點附逐字引文與頁碼")
+    p_ns.add_argument("note_keys", nargs="+", metavar="NOTE",
+                      help="Zotero 筆記 key 或 zotero://select 連結（可多個，依指定順序）")
+    p_ns.add_argument("--note", action="store_true",
+                      help="存成第一個有書目的來源筆記所屬書目的子筆記（標籤 claude-lit/notes-slides）")
+    p_ns.add_argument("--output", type=Path, help="Markdown 輸出路徑（預設 output/notes_summary/）")
+    p_ns.add_argument("--language", default="chinese", choices=["chinese", "english", "bilingual"])
+    p_ns.add_argument("--custom", help="額外要求")
+    p_ns.add_argument("--llm-provider", default="auto")
+    p_ns.add_argument("--model", default=None)
+    p_ns.add_argument("--json", action="store_true", help="stdout 只輸出一行結果 JSON（給腳本用）")
+    p_ns.set_defaults(func=cmd_notes_summary)
+
+    p_imp = sub.add_parser(
+        "import-numbers", help="從既有卡片資料夾匯入卡片編號（唯讀），之後新畫線接續編號")
+    p_imp.add_argument("folder", type=Path, help="論文資料夾（含 {citekey}-NNN.md 或 cards/），如 vault 中的 Guest-2025a")
+    p_imp.add_argument("--item", help="Zotero item key（預設取卡片的 zotero_item）")
+    p_imp.set_defaults(func=cmd_import_numbers)
+
     p_act = sub.add_parser("actions", help="產生 Zotero Actions & Tags 右鍵動作匯入檔")
     p_act.add_argument("--uv", help="uv 完整路徑（預設：執行時自動尋找）")
     p_act.add_argument("--out", type=Path,
                        help="輸出檔（預設 output/zotero-actions/claude-lit-actions.yml）")
-    p_act.add_argument("--profile", default="act",
-                       help="「轉成卡片」用的 vault profile（預設 act）：" + "、".join(available_profiles()))
+    p_act.add_argument("--profile", default="staging",
+                       help="「轉成卡片」用的 vault profile（預設 staging：輸出到專案 output/，"
+                            "不需設定 vault 路徑）：" + "、".join(available_profiles()))
     p_act.add_argument("--open-obsidian", action="store_true",
-                       help="轉成卡片完成後開啟 Obsidian 主筆記（需設 PROGRAMVERSE_VAULT）")
+                       help="轉成卡片完成後開啟 Obsidian 主筆記（只對直接寫進 vault 的 profile 有效，"
+                            "如 --profile act，需設 PROGRAMVERSE_VAULT；staging 會忽略）")
     p_act.set_defaults(func=cmd_actions)
     return parser
 

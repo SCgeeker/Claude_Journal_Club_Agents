@@ -120,19 +120,42 @@ class TestActLayout:
         body = main.read_text(encoding="utf-8")
         assert f"[核心主張：知覺符號可實作完整概念系統](cards/{CARD1})" in body
         assert f'- **核心**: "{ANN_TEXT}"' in body
+        assert "- **註解**: 核心主張：知覺符號可實作完整概念系統" in body
+        # 第四輪：保留「概念網絡圖」「Connection Gear」標題（vault 審閱腳本以此定位），內容留空
         heads = [l for l in body.splitlines() if l.startswith("# ")]
         assert heads == ["# 📚 卡片清單", "# 概念網絡圖", "# Connection Gear"]
+        tail = body.split("<!-- /claude-lit:cards -->", 1)[1]
+        assert tail.strip() == "# 概念網絡圖\n\n\n# Connection Gear"
+        assert "zotero://select/library/items/ABCD1234" in body
 
     def test_card_description_verbatim_and_sections(self, client, tmp_path):
         _act(client, tmp_path)
         card = tmp_path / KEY / "cards" / CARD1
         fm = _fm(card)
         assert fm["description"] == ANN_TEXT and "summary" not in fm
+        assert fm["zotero_annotation"] == "ANN00001" and fm["zotero_item"] == "ABCD1234"
+        assert fm["citekey"] == KEY and str(fm["page"]) == "577"
         text = card.read_text(encoding="utf-8")
-        heads = [l for l in text.splitlines() if l.startswith("## ")]
-        assert heads == ["## 說明", "## 連結網絡", "## 來源脈絡", "## 個人筆記", "## 待解問題"]
-        assert f"[[{KEY}]]" in text and "核心主張：知覺符號可實作完整概念系統" in text
-        assert "🤖" not in text  # 不產生 LLM 內容
+        body = text.split("---", 2)[2].strip()
+        # 第三輪 B：只有讀者的內容——畫線原文、註解（原樣，無標題）、出處連結
+        assert body.splitlines()[0] == f"> {ANN_TEXT}"
+        assert "\n\n核心主張：知覺符號可實作完整概念系統\n\n" in body
+        assert body.splitlines()[-1].startswith(f"— [[{KEY}]]，[p. 577](zotero://open-pdf/")
+        assert not [l for l in text.splitlines() if l.startswith("#")]
+        assert "Human" not in text and "🤖" not in text
+
+    def test_note_only_annotation_and_no_comment(self, client, tmp_path, extra_anns):
+        note = _new_ann("ANN00005", text="", ann_type="note", sort="00050|000100|00050")
+        note["annotationComment"] = "第一行\n第二行"
+        extra_anns(note)
+        _act(client, tmp_path)
+        cards = {_fm(p)["zotero_annotation"]: p.read_text(encoding="utf-8")
+                 for p in (tmp_path / KEY / "cards").glob("*.md")}
+        body = cards["ANN00005"].split("---", 2)[2].strip()
+        assert body.startswith("第一行\n第二行") and ">" not in body.splitlines()[0]
+        plain = cards["ANN00002"].split("---", 2)[2].strip().splitlines()
+        assert plain[0] == "> Perceptual symbols are modal." and plain[-1].startswith("— ")
+        assert len([l for l in plain if l.strip()]) == 2       # 沒有註解就不輸出
 
     def test_rerun_appends_without_renumbering(self, client, tmp_path, extra_anns):
         res = _act(client, tmp_path)
@@ -155,13 +178,15 @@ class TestActLayout:
         assert "人加的一行" in card2.read_text(encoding="utf-8")
         assert res.created == 1 and res.skipped == 2
 
-    def test_deleted_card_restored(self, client, tmp_path):
+    def test_removed_card_not_recreated(self, client, tmp_path):
+        """PR #9 第二輪實測 C：已交付（移走）的卡片不重建；--force 以原編號重新輸出"""
         _act(client, tmp_path)
         (tmp_path / KEY / "cards" / CARD2).unlink()
         res = _act(client, tmp_path)
-        # 刪掉的卡片補回，給下一個可用編號（既有編號不動）
-        assert res.created == 1
-        assert _fm(tmp_path / KEY / "cards" / f"{KEY}-002.md")["zotero_annotation"] == "ANN00002"
+        assert res.created == 0 and res.delivered == 1 and res.new_cards == []
+        assert not (tmp_path / KEY / "cards" / CARD2).exists()
+        res = _act(client, tmp_path, force=True)
+        assert _fm(tmp_path / KEY / "cards" / CARD2)["zotero_annotation"] == "ANN00002"
 
     def test_existing_main_note_without_markers_writes_nothing(self, client, tmp_path):
         folder = tmp_path / KEY
@@ -288,3 +313,93 @@ class TestBibFields:
     ])
     def test_bibtex_type(self, zt, bib):
         assert zmod._BIBTEX_TYPES.get(zt, "misc") == bib
+
+
+class TestStagingNumbering:
+    """PR #9 第二輪實測 C：轉成卡片輸出到專案 output/，編號穩定"""
+
+    def _staging(self, client, **kw):
+        return zmod.generate_zotero_cards(
+            ZoteroCardsRequest(zotero_item="ABCD1234", profile="staging", **kw), client=client)
+
+    def test_default_output_in_project(self, client, tmp_path, monkeypatch):
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.delenv("PROGRAMVERSE_DIR", raising=False)
+        res = self._staging(client)
+        folder = tmp_path / "output" / "zotero_cards" / KEY
+        assert Path(res.index_file) == (folder / f"{KEY}.md").resolve()
+        assert res.staging and res.new_cards == [f"{KEY}-001", f"{KEY}-002"]
+        assert res.open_uri is None
+
+    def test_moved_folder_keeps_numbers_only_new_cards(self, client, tmp_path, monkeypatch, extra_anns):
+        monkeypatch.chdir(tmp_path)
+        self._staging(client)
+        folder = tmp_path / "output" / "zotero_cards" / KEY
+        folder.rename(tmp_path / "copied-to-vault")         # 人把卡片搬進 vault
+        extra_anns(_new_ann("ANN00009", "A brand new highlight."))
+        res = self._staging(client)
+        assert res.new_cards == [f"{KEY}-003"] and res.created == 1 and res.delivered == 2
+        assert sorted(p.name for p in (folder / "cards").glob("*.md")) == [f"{KEY}-003.md"]
+        main = (folder / f"{KEY}.md").read_text(encoding="utf-8")
+        # 主筆記列出全部卡片（含已交付的），引文取自編號紀錄
+        for n in ("001", "002", "003"):
+            assert f"{KEY}-{n}" in main
+        assert ANN_TEXT in main and _fm(folder / f"{KEY}.md")["card_count"] == 3
+
+    def test_force_reoutputs_with_same_numbers(self, client, tmp_path, monkeypatch):
+        monkeypatch.chdir(tmp_path)
+        self._staging(client)
+        folder = tmp_path / "output" / "zotero_cards" / KEY
+        import shutil
+        shutil.rmtree(folder)
+        res = self._staging(client, force=True)
+        assert res.new_cards == [] and res.created == 2
+        assert _fm(folder / "cards" / CARD1)["zotero_annotation"] == "ANN00001"
+        assert _fm(folder / "cards" / CARD2)["zotero_annotation"] == "ANN00002"
+
+    def test_deleted_numbers_not_reused(self, client, tmp_path, monkeypatch, extra_anns):
+        monkeypatch.chdir(tmp_path)
+        temp = _new_ann("ANN00009", "Temporary highlight.", sort="00030|000100|00050")
+        extra_anns(temp)
+        self._staging(client)                                   # 001–003
+        temp["annotationType"] = "ink"                           # 003 的畫線從 Zotero 消失（不符類型、不算標注）
+        temp["key"] = "GONE0009"
+        extra_anns(_new_ann("ANN00010", "Another highlight.", sort="00040|000100|00050"))
+        res = self._staging(client)
+        assert res.new_cards == [f"{KEY}-004"]                   # 003 不重用
+        assert any(f"{KEY}-003" in o for o in res.orphans)
+
+    def test_import_from_vault_folder_then_continue(self, client, tmp_path, monkeypatch, extra_anns):
+        from claude_lit.api.card_numbers import import_numbers
+
+        vault = tmp_path / "vault" / "Guest-2025a"
+        (vault / "cards").mkdir(parents=True)
+        main = vault / "Guest-2025a.md"
+        main.write_text("---\ntitle: 主筆記\n---\n人寫的內容\n", encoding="utf-8")
+        for n, ann in ((5, "ANN00001"), (7, "ANN00002")):
+            (vault / "cards" / f"Guest-2025a-{n:03d}.md").write_text(
+                f"---\ntitle: 卡{n}\ndescription: 引文{n}\nzotero_item: ABCD1234\n"
+                f"zotero_annotation: {ann}\ncitekey: Guest-2025a\npage: '9'\n---\n", encoding="utf-8")
+        before = {p: p.read_bytes() for p in vault.rglob("*") if p.is_file()}
+        info = import_numbers(vault)
+        assert info["imported"] == 2 and info["max_number"] == 7 and info["item_key"] == "ABCD1234"
+        assert {p: p.read_bytes() for p in vault.rglob("*") if p.is_file()} == before   # 唯讀
+
+        monkeypatch.chdir(tmp_path)
+        extra_anns(_new_ann("ANN00009", "A brand new highlight."))
+        res = self._staging(client)
+        assert res.new_cards == [f"{KEY}-008"] and res.delivered == 2
+        text = Path(res.index_file).read_text(encoding="utf-8")
+        assert f"{KEY}-005" in text and "卡5" in text and "引文7" in text
+
+    def test_import_cli(self, tmp_path, capsys):
+        from claude_lit.cli import zotero_lit
+
+        folder = tmp_path / "X-2020"
+        folder.mkdir()
+        (folder / "X-2020-003.md").write_text(
+            "---\ntitle: t\nzotero_item: ITEM0001\nzotero_annotation: A1\n---\n", encoding="utf-8")
+        assert zotero_lit.main(["import-numbers", str(folder)]) == 0
+        out = capsys.readouterr().out
+        assert "已匯入 1 張" in out and "004 開始" in out
+        assert zotero_lit.main(["import-numbers", str(tmp_path / "nope")]) == 1

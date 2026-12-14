@@ -44,7 +44,7 @@ class TestSlideRequest:
     def test_defaults(self):
         req = SlideRequest(topic="t")
         assert req.style == SlideStyle.modern_academic
-        assert req.detail == DetailLevel.standard
+        assert req.detail == DetailLevel.comprehensive   # 2026-12-13 預設改為最詳細（zettel 不變）
         assert req.language == Language.chinese
         assert req.output_format == OutputFormat.markdown
         assert req.slide_count == 15

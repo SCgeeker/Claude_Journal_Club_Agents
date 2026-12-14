@@ -34,6 +34,7 @@ class VaultProfile:
     card_template: str = "templates/markdown/zotero_act_card.jinja2"
     cards_block_template: str = "templates/markdown/zotero_act_cards_block.jinja2"
     main_frontmatter: Dict[str, Any] = field(default_factory=dict)
+    staging: bool = False     # 輸出到暫存區（如專案 output/），由人複製到 vault
 
     @property
     def is_default(self) -> bool:

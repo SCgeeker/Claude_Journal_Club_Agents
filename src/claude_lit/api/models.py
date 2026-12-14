@@ -43,8 +43,10 @@ class OutputFormat(str, Enum):
 
 
 class SlideRequest(BaseModel):
-    """投影片生成請求。內容來源：topic / pdf / url / from_kb / zotero_item / content 至少一項；
-    pdf、url、from_kb、zotero_item 互斥。"""
+    """投影片生成請求。內容來源：topic / pdf / url / from_kb / zotero_item / zotero_notes / content
+    至少一項；pdf、url、from_kb、zotero_item、zotero_notes 互斥。
+
+    以 Zotero 書目或筆記以外的來源生成已停止開發（功能照常）。"""
 
     topic: Optional[str] = None
     pdf: Optional[Path] = None
@@ -52,10 +54,12 @@ class SlideRequest(BaseModel):
     from_kb: Optional[int] = None
     zotero_item: Optional[str] = None  # Zotero item key / zotero://select 連結 / citekey
     content: Optional[str] = None  # 直接提供的原始內容（呼叫端已抽取）
-    zotero_note: bool = False  # 生成後把簡報摘要存成該書目的 Zotero 子筆記（需 zotero_item）
+    zotero_note: bool = False  # 生成後存成 Zotero 子筆記（zotero_item：該書目；zotero_notes：第一個有書目的來源筆記所屬書目）
+    zotero_notes: Optional[List[str]] = None  # Zotero 筆記 key（依序合併）；唯一來源，不讀 PDF；不修改來源筆記
+    max_chars: Optional[int] = Field(None, ge=10000)  # Zotero 書目單次送進模型的上限；None = SLIDES_MAX_CHARS 或 120000
 
     style: SlideStyle = SlideStyle.modern_academic
-    detail: DetailLevel = DetailLevel.standard
+    detail: DetailLevel = DetailLevel.comprehensive   # 2026-12-13 維護者：預設最詳細
     language: Language = Language.chinese
     slide_count: int = Field(15, ge=3, le=60)
     output_format: OutputFormat = OutputFormat.markdown
@@ -66,17 +70,30 @@ class SlideRequest(BaseModel):
     selection_strategy: str = "balanced"
     custom_requirements: Optional[str] = None  # 直接內容；檔案載入是 CLI 層的事
 
+    @property
+    def from_zotero(self) -> bool:
+        """以 Zotero 書目或筆記為來源（其餘來源已停止開發）。"""
+        return bool(self.zotero_item or self.zotero_notes)
+
     @model_validator(mode="after")
     def _check_sources(self):
+        if self.zotero_notes is not None:
+            self.zotero_notes = [k.strip() for k in self.zotero_notes if k and k.strip()]
+            if not self.zotero_notes:
+                raise ValueError("zotero_notes 至少要有一則筆記")
+            if self.content:
+                raise ValueError("zotero_notes 不可與 content 併用")
         exclusive = [
-            s for s in (self.pdf, self.url, self.from_kb, self.zotero_item) if s is not None
+            s for s in (self.pdf, self.url, self.from_kb, self.zotero_item, self.zotero_notes)
+            if s is not None
         ]
         if len(exclusive) > 1:
-            raise ValueError("pdf、url、from_kb、zotero_item 只能擇一使用")
-        if not any((self.topic, self.pdf, self.url, self.from_kb, self.zotero_item, self.content)):
-            raise ValueError("請提供內容來源：topic、pdf、url、from_kb、zotero_item 或 content")
-        if self.zotero_note and not self.zotero_item:
-            raise ValueError("zotero_note 需要 zotero_item（才知道筆記要掛在哪個書目下）")
+            raise ValueError("pdf、url、from_kb、zotero_item、zotero_notes 只能擇一使用")
+        if not any((self.topic, self.pdf, self.url, self.from_kb, self.zotero_item,
+                    self.zotero_notes, self.content)):
+            raise ValueError("請提供內容來源：topic、pdf、url、from_kb、zotero_item、zotero_notes 或 content")
+        if self.zotero_note and not (self.zotero_item or self.zotero_notes):
+            raise ValueError("zotero_note 需要 zotero_item 或 zotero_notes（才知道筆記要掛在哪個書目下）")
         return self
 
 
@@ -92,8 +109,10 @@ class SlideResult(BaseModel):
     model_used: Optional[str] = None
     preview: str = ""
     zotero_item_key: Optional[str] = None
-    zotero_note_key: Optional[str] = None  # zotero_note=True 時寫入的子筆記 key
+    zotero_note_key: Optional[str] = None  # zotero_note=True 時寫入的子筆記 key（掛在 zotero_item_key 書目下）
     zotero_note_updated: bool = False      # True = 覆寫了上次生成、未被編輯的筆記
+    zotero_source_notes: List[str] = []    # 由筆記產生時使用的筆記 key
+    batches: int = 1                       # 長論文分批處理的批數（1 = 未分批）
     warnings: List[str] = []
 
 
@@ -199,6 +218,75 @@ class HighlightGuideResult(BaseModel):
     warnings: List[str] = []
 
 
+class NotesSummaryRequest(BaseModel):
+    """筆記轉摘要：只根據使用者的 Zotero 筆記（畫線引文與自己的註解）寫摘要，不讀 PDF。
+
+    每個重點附逐字引文；引文對不上來源筆記的重點會被捨棄。zotero_note=True 時存成
+    第一個有書目的來源筆記所屬書目的子筆記（標籤 claude-lit/notes-slides）。
+    """
+
+    zotero_notes: List[str] = Field(..., min_length=1)
+    zotero_note: bool = False
+    output_path: Optional[Path] = None
+    language: Language = Language.chinese
+    custom_requirements: Optional[str] = None
+
+    provider: str = "auto"
+    model: Optional[str] = None
+    selection_strategy: str = "balanced"
+
+
+class SummaryQuote(BaseModel):
+    text: str                       # 來源筆記的原文 span（逐字比對後）
+    source: str = ""                # 出處（作者 (年份). 題名；獨立筆記為筆記標題）
+    page: Optional[str] = None      # 頁碼標籤；讀者自己寫的筆記沒有頁碼時為 None
+    kind: str = "highlight"         # highlight（畫線）／note（讀者自己寫的筆記）／ai（本工具產生的筆記）
+    note_key: str = ""
+    comment: str = ""               # 讀者在這條畫線旁寫的註解（程式逐字附上，不經模型）
+    short: str = ""                 # 短出處：作者 (年份)
+    paper: str = ""                 # 所屬書目 key（獨立筆記為筆記 key）
+
+
+class SummaryPoint(BaseModel):
+    number: int
+    paraphrase: str
+    quotes: List[SummaryQuote]
+    paper: str = ""                 # 所屬論文（第一段引文的出處）
+    # 轉述核對：passed（通過）／rewritten（不符、重寫後通過）／omitted（仍不符，轉述已略去）／
+    # unchecked（核對失敗，未經核對）
+    check: str = "unchecked"
+    check_reason: str = ""          # 不符或未核對的原因
+
+
+class SummaryComparison(BaseModel):
+    text: str
+    basis: List[int]                # 依據的重點編號
+    check: str = "unchecked"        # passed／unchecked（不符的比較直接捨棄）
+
+
+class NotesSummaryResult(BaseModel):
+    output_file: str
+    topic: str
+    points: List[SummaryPoint]
+    comparisons: List[SummaryComparison] = []
+    uncovered: List[str] = []
+    unused: List[SummaryQuote] = [] # 模型沒採用的畫線與筆記（程式列在最後，註解不遺失）
+    no_comparison: bool = False     # 多篇論文但沒有涵蓋兩篇以上的比較
+    dropped: int = 0                # 引文對不上來源筆記而捨棄的重點數
+    checked: int = 0                # 轉述核對通過的重點數（含重寫後通過）
+    rewritten: int = 0              # 核對不符、重寫後通過的重點數
+    omitted: int = 0                # 重寫後仍不符、略去轉述的重點數
+    unchecked: int = 0              # 核對失敗、未經核對的重點數
+    comparisons_dropped: int = 0    # 核對不符或依據已略去而捨棄的比較數
+    excerpts: int = 0               # 來源筆記中的摘錄數（畫線＋讀者筆記段落）
+    provider_used: str
+    zotero_item_key: Optional[str] = None
+    zotero_note_key: Optional[str] = None
+    zotero_note_updated: bool = False
+    zotero_source_notes: List[str] = []
+    warnings: List[str] = []
+
+
 class ZoteroCardsRequest(BaseModel):
     """依 Zotero reader 的實際畫線與筆記生成卡片（不經 LLM 改寫原文）。"""
 
@@ -208,7 +296,7 @@ class ZoteroCardsRequest(BaseModel):
     annotation_types: List[str] = ["highlight", "underline", "note", "text"]
     colors: Optional[List[str]] = None  # 只取這些顏色（名稱如 yellow 或 hex）；None = 全部
     color_labels: Dict[str, str] = {}   # 顏色 → 語意標籤，如 {"yellow": "claim"}
-    force: bool = False                 # 覆寫已存在的卡片（預設保留人已編輯的檔案）
+    force: bool = False                 # 覆寫已存在的卡片；vault profile 下也以原編號重新輸出已交付的卡片
     profile: Optional[str] = None       # vault 輸出 profile（config/vault_profiles.yaml）；None = default
 
 
@@ -219,6 +307,10 @@ class ZoteroCardsResult(BaseModel):
     created: int = 0
     updated: int = 0
     skipped: int = 0       # 已存在而保留的卡片
+    delivered: int = 0     # 已編號、但卡片不在輸出資料夾（已複製到 vault 後移走），未重建
+    new_cards: List[str] = []   # 本次新編號的卡片名稱（{citekey}-NNN）
+    staging: bool = False       # 輸出在暫存區（專案 output/），需由人複製到 vault
+    numbering_file: Optional[str] = None  # 卡片編號紀錄檔
     cite_key: str
     zotero_item_key: str
     title: str = ""
