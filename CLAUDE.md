@@ -182,4 +182,4 @@ output/zettelkasten_notes/
 ---
 
 **版本**: 0.12.0
-**更新日期**: 2026-12-13（Zotero 優先：zettel 與非 Zotero 來源的 slides 停止開發，見 openspec/changes/zotero-first-reading）
+**更新日期**: 2026-12-13（Zotero 優先：zettel 與非 Zotero 來源的 slides 停止開發，見 openspec/changes/archive/2026-12-14-zotero-first-reading）

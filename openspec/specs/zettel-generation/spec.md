@@ -108,3 +108,10 @@ Zettel 卡片生成使用的 prompt 模板、卡片模板與索引模板 MUST �
 - **WHEN** 卡片核心為中文且不在抽取文字中，以 `ground=True` 生成
 - **THEN** 該卡片寫入 `zettel_cards/_needs_cjk_check/`、不在 `card_files`、不計入 `card_count`、不入索引；其 sidecar `verdict` 為 `CJK_UNVERIFIABLE`；`ZettelResult.flagged` ≥ 1
 
+### Requirement: zettel 生成停止開發
+由模型直接從 PDF 或 URL 產生卡片的功能 MUST 維持可用，但停止新增功能與改善品質；卡片產生以 Zotero 標注為主（見 zotero-integration）。移除此功能 MUST 另案提出，並 MUST NOT 影響既有卡片檔與知識庫資料。
+
+#### Scenario: 停止開發期間仍可使用
+- **WHEN** 使用者以原有參數執行 `zettel`
+- **THEN** 輸出格式與 grounding gate 的行為與先前相同
+

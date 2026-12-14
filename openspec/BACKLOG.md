@@ -4,9 +4,10 @@
 
 - [ ] **期刊首頁的版面判定**：文章資訊與摘要並排的首頁，部分無法可靠判定，目前只發警告。
 - [ ] **未定稿警告仍漏的寫法**：`This preprint has been peer reviewed, but not copyedited by the journal`（全庫 1 份，Gehlbach-2021）。
-- [ ] **畫線候選的長論文**：超過 120,000 字元時只就前段挑選（有警告）。`zotero-first-reading` 的批次處理完成後，評估套用同一做法。
-- [ ] **移除停止開發的工具**：`zettel` 與非 Zotero 來源的 `slides`。`zotero-first-reading` 完成並使用一學期後再評估，移除前確認沒有人依賴。
+- [ ] **畫線候選的長論文**：超過 120,000 字元時只就前段挑選（有警告）。摘要已有批次處理，評估套用同一做法。
+- [ ] **Zotero 卡片與 vault 既有卡片檔名衝突**：新卡從 001 編號，與 vault 既有 `{citekey}-NNN.md`（多為 AI 卡片，沒有 `zotero_annotation`，`import-numbers` 無法匯入）同名，複製會覆蓋卡片與主筆記。ProgramVerse 有 115 個論文資料夾含編號卡片。可考慮讓新卡接在既有最大編號之後，主筆記另議。
+- [ ] **圖片標注的註解未進卡片**：框選圖片不轉成卡片，連同讀者寫的註解一併略過（Bocanegra-2022 有 6 條），目前只警告圖片數。
+- [ ] **筆記轉摘要的細節**：重寫後的轉述偶有殘字（10 次中 1 次）；AI 摘要筆記的「claude-lit 生成」說明行被當成摘錄；跨篇比較通過核對的比例偏低。
+- [ ] **移除停止開發的工具**：`zettel` 與非 Zotero 來源的 `slides`。使用一學期後再評估（自 2026-12-14 起），移除前確認沒有人依賴。
 
-已成案：摘要與簡報改用版面感知抽取、長論文批次處理、用筆記產生簡報、舊工具停止開發 → `changes/zotero-first-reading`
-
-已完成：PDF 版面抽取 → `changes/archive/`（layout-aware-extraction）、Zotero 右鍵動作（add-zotero-actions-trigger）、右鍵動作匯入檔（add-zotero-actions-installer）、既有問題修正（fix-zotero-backlog）
+已完成：Zotero 優先的閱讀流程（zotero-first-reading）、PDF 版面抽取 → `changes/archive/`（layout-aware-extraction）、Zotero 右鍵動作（add-zotero-actions-trigger）、右鍵動作匯入檔（add-zotero-actions-installer）、既有問題修正（fix-zotero-backlog）
