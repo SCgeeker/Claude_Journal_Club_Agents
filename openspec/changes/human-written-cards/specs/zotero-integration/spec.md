@@ -1,11 +1,11 @@
 ## MODIFIED Requirements
 
 ### Requirement: act 卡片格式
-`act` 格式的卡片（`act`、`ideaverse`、`staging` 共用模板）MUST 只含原文、讀者寫的話與機械性的出處連結，MUST NOT 含 LLM 生成的內容。frontmatter MUST 含 `title`、`description`（逐字等於 `annotationText`）、`zotero_annotation`、`zotero_item`、`citekey`、`page` 與 `imported_from: zotero`；顏色有對應類型時 MUST 含 `type`。內文 MUST 依序為畫線原文引用、`## 說明`（可空）、一行出處（主筆記連結與回跳 Zotero 的頁碼連結）；除 `## 說明` 外 MUST NOT 有其他標題。被略過的圖片標注 MUST 在 `warnings` 回報數量。
+`act` 格式的卡片（`act`、`ideaverse`、`staging` 共用模板）MUST 只含原文、讀者寫的話與機械性的出處連結，MUST NOT 含 LLM 生成的內容。frontmatter MUST 含 `title`、`description`（逐字等於 `annotationText`）、`zotero_annotation`、`zotero_item`、`citekey`、`page` 與 `imported_from: zotero`；顏色有對應類型時 MUST 含 `type`。內文 MUST 依序為畫線原文引用、一行出處（主筆記連結與回跳 Zotero 的頁碼連結）、`## 說明`（置於最後，只含讀者筆記，可空）；除 `## 說明` 外 MUST NOT 有其他標題。被略過的圖片標注 MUST 在 `warnings` 回報數量。
 
 #### Scenario: description 等於引文
 - **WHEN** 標注文字為 `The leading AI companies...`
-- **THEN** 卡片 frontmatter 的 `description` 為同一字串；內文第一段為該引文，唯一的標題是 `## 說明`，最後一行為出處行
+- **THEN** 卡片 frontmatter 的 `description` 為同一字串；內文第一段為該引文、第二段為出處行，唯一的標題是 `## 說明`；筆記只有一行時 `## 說明` 之後沒有任何內容
 
 #### Scenario: 既有卡片不受新模板影響
 - **WHEN** 以舊模板產生的卡片已存在，未加 `force` 重跑

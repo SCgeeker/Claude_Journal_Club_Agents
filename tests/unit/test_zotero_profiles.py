@@ -145,9 +145,9 @@ class TestActLayout:
         lines = body.splitlines()
         assert lines[0] == f"> {ANN_TEXT}"
         assert [l for l in text.splitlines() if l.startswith("#")] == ["## 說明"]
-        # 筆記只有一行（已成標題），「## 說明」可空
-        assert body.split("## 說明", 1)[1].strip().startswith("— ")
-        assert lines[-1].startswith(f"— [[{KEY}]]，[p. 577](zotero://open-pdf/")
+        # 出處行緊接引文、在「## 說明」之前；筆記只有一行（已成標題），「## 說明」真正留空
+        assert lines[1] == "" and lines[2].startswith(f"— [[{KEY}]]，[p. 577](zotero://open-pdf/")
+        assert lines[-1] == "## 說明" and body.split("## 說明", 1)[1] == ""
         for gone in ("連結網絡", "個人筆記", "待解問題", "來源脈絡", "Human", "🤖"):
             assert gone not in text
 
@@ -160,14 +160,15 @@ class TestActLayout:
         fm = _fm(cards["ANN00005"])
         assert fm["title"] == "第一行" and fm["description"] is None
         body = cards["ANN00005"].read_text(encoding="utf-8").split("---", 2)[2].strip()
-        assert body.startswith("## 說明\n\n第二行\n\n第三段\n\n— ")
+        assert body.split("\n\n", 1)[0].startswith("— ")
+        assert body.endswith("## 說明\n\n第二行\n\n第三段")
         # 沒寫筆記：標題取畫線開頭並標 card/untitled；紅色 = finding
         fm2 = _fm(cards["ANN00002"])
         assert fm2["title"] == "Perceptual symbols are modal." and "card/untitled" in fm2["tags"]
         assert fm2["type"] == "finding"
         plain = cards["ANN00002"].read_text(encoding="utf-8").split("---", 2)[2].strip().splitlines()
-        assert plain[0] == "> Perceptual symbols are modal." and plain[-1].startswith("— ")
-        assert [l for l in plain if l.strip()][1] == "## 說明"
+        assert plain[0] == "> Perceptual symbols are modal."
+        assert [l for l in plain if l.strip()][1:] == [plain[2], "## 說明"] and plain[2].startswith("— ")
 
     def test_color_rules_decide_which_become_cards(self, client, tmp_path, extra_anns):
         """P1：黃紅洋紅紫成卡；藍有筆記才成卡；綠橘灰留在 Zotero"""
