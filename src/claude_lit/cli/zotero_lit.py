@@ -258,7 +258,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_cards.add_argument("--citekey", help="覆寫自動解析的 citekey")
     p_cards.add_argument("--types", default="highlight,underline,note,text",
                          help="標注類型（逗號分隔，預設 highlight,underline,note,text）")
-    p_cards.add_argument("--colors", help="只取這些顏色（逗號分隔，如 yellow,red）")
+    p_cards.add_argument("--colors", help="只取這些顏色（逗號分隔，如 yellow,red）；指定時取代 profile 的顏色規則")
     p_cards.add_argument("--color-label", action="append", metavar="COLOR=LABEL",
                          help="顏色語意標籤，可重複，如 --color-label yellow=claim")
     p_cards.add_argument("--force", action="store_true", help="覆寫已存在的卡片")

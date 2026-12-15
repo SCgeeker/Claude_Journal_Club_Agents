@@ -35,6 +35,10 @@ class VaultProfile:
     cards_block_template: str = "templates/markdown/zotero_act_cards_block.jinja2"
     main_frontmatter: Dict[str, Any] = field(default_factory=dict)
     staging: bool = False     # 輸出到暫存區（如專案 output/），由人複製到 vault
+    # 畫線顏色規則（--colors 指定時以 --colors 為準）：
+    card_colors: Optional[List[str]] = None              # 這些顏色成卡；None = 全部
+    comment_colors: List[str] = field(default_factory=list)  # 這些顏色要有 Zotero 筆記才成卡
+    color_types: Dict[str, str] = field(default_factory=dict)  # 顏色 → 卡片 type（claim、finding…）
 
     @property
     def is_default(self) -> bool:

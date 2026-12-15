@@ -119,7 +119,7 @@ PDF 抽取依頁面幾何判斷版面：支援單欄、雙欄、三欄，標題�
 - `--force` 以原編號重新輸出全部卡片；卡片或畫線刪除後，編號不重用。
 - vault 中已有的論文（例如先前用 `--profile act` 寫入的 `Guest-2025a/`）可先執行 `uv run zotero-lit import-numbers <論文資料夾>` 匯入既有編號（只讀取，不改檔），之後新畫線從下一號開始。
 
-**卡片格式**（`act`、`ideaverse`、`staging` 共用，2026-12-13 起）：卡片只放你自己的內容，依序是畫線原文、你的註解（原樣、保留換行、不加標題；沒有註解就不輸出）、一行出處（`— [[主筆記]]，[p. N](回跳 Zotero)`）；只有註解的標注以註解為內文。不再預留「說明」「連結網絡」「待解問題」等空段落。主筆記保留書目 frontmatter、Zotero 連結與卡片清單（有註解時多列一行），之後是內容留空的「# 概念網絡圖」「# Connection Gear」標題（vault 端審閱腳本以它們定位；工具不寫內容，重跑只更新卡片清單）。既有卡片與主筆記的其他部分不會被改動，`--force` 才以新格式重新輸出卡片。vault 端若有檢查卡片「說明」段落的規則，需一併調整。
+**卡片格式**（`act`、`ideaverse`、`staging` 共用，2026-12-15 起全人工）：卡片只含原文、你在 Zotero 寫的話與出處連結，沒有任何模型生成的文字。`title` 是 Zotero 筆記的第一行（建議寫成一句主張；沒寫筆記時取畫線開頭幾字，並加 `card/untitled` 標籤）、`description` 是畫線原文、`type` 由顏色決定。內文依序是畫線原文、`## 說明`（筆記第一行以外的部分，可空）、一行出處（`— [[主筆記]]，[p. N](回跳 Zotero)`）。**顏色決定是否成卡**：黃 claim、紅 finding、洋紅 contrast、紫 hypothesis 成卡；藍 definition 有寫筆記才成卡；綠 method、橘 limitation 與灰留在 Zotero（數量列在警告；`--colors` 可指定顏色，規則在 `config/vault_profiles.yaml`）。主筆記保留書目 frontmatter、Zotero 連結與卡片清單，之後是內容留空的「# 概念網絡圖」「# Connection Gear」標題（vault 端審閱腳本以它們定位；工具不寫內容，重跑只更新卡片清單）。既有卡片與主筆記的其他部分不會被改動，`--force` 才以新格式重新輸出卡片。
 
 **vault profile**：`--profile act` 依 `config/vault_profiles.yaml` 把卡片寫進 ProgramVerse 的 ACT 結構（路徑由 `.env` 的 `PROGRAMVERSE_DIR` 決定）：主筆記 `{citekey}/{citekey}.md` 帶 `concept/anno`、`conn`、`geared`、`card_count`，卡片為 `cards/{citekey}-NNN.md`，frontmatter 的 `description` 為逐字引文、`zotero_annotation` 對應 Zotero 標注。重跑只更新主筆記標記區內的卡片清單與 `card_count`，新畫線接在最大編號之後、既有卡片不重新編號，你填的欄位與內文不動。主筆記已存在但不是本工具建立的（沒有標記）時，不寫入任何檔案並回報錯誤。另有 `ideaverse` profile（落在 `+/` 暫存區）。
 

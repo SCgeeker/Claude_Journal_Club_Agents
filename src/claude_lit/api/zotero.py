@@ -1339,6 +1339,15 @@ def _color_selected(ann: Dict[str, Any], colors: Optional[List[str]]) -> bool:
     return hex_c.lstrip("#") in wanted or color_name(hex_c) in wanted
 
 
+def _profile_color_ok(profile, ann: Dict[str, Any], comment: str) -> bool:
+    """profile 的顏色規則：card_colors 成卡；comment_colors 要有 Zotero 筆記才成卡；其餘留在 Zotero。"""
+    if profile.card_colors is None:
+        return True
+    if profile.card_colors and _color_selected(ann, profile.card_colors):
+        return True
+    return bool(comment) and bool(profile.comment_colors) and _color_selected(ann, profile.comment_colors)
+
+
 def _load_template(relpath: str) -> Template:
     text = resolve_resource(relpath).read_text(encoding="utf-8")
     return Template(text, trim_blocks=True, lstrip_blocks=True)
@@ -1369,10 +1378,12 @@ def generate_zotero_cards(
     if not src.attachments:
         raise ZoteroError(f"「{src.title}」沒有 PDF 附件", hint="請先在 Zotero 為此書目加入 PDF")
 
+    profile = get_profile(request.profile)
     wanted_types = {t.lower() for t in request.annotation_types}
     anns: List[Tuple[Dict[str, Any], Dict[str, Any]]] = []
     all_keys = set()   # 此書目在 Zotero 的全部標注（不受類型、顏色篩選），用於判斷孤兒
     empty = images = 0
+    kept_in_zotero: Dict[str, int] = {}   # 依 profile 顏色規則不成卡的標注，按色名計數
     for att in src.attachments:
         for ann in _zotero_call(client.annotations, att["key"]):
             all_keys.add(ann["key"])
@@ -1391,7 +1402,15 @@ def generate_zotero_cards(
                 else:
                     empty += 1
                 continue
+            if not request.colors and not _profile_color_ok(profile, ann, comment):
+                name = color_name(ann.get("annotationColor"))
+                kept_in_zotero[name] = kept_in_zotero.get(name, 0) + 1
+                continue
             anns.append((att, ann))
+    if kept_in_zotero:
+        detail = "、".join(f"{k} {v}" for k, v in sorted(kept_in_zotero.items()))
+        warnings.append(f"{sum(kept_in_zotero.values())} 條標注依顏色規則留在 Zotero、不成卡（{detail}）；"
+                        "要轉成卡片可用 --colors 指定顏色")
     if images:
         warnings.append(f"{images} 個圖片標注（框選的圖）未轉成卡片")
     if empty:
@@ -1402,7 +1421,6 @@ def generate_zotero_cards(
             hint="請先在 Zotero reader 畫線；或放寬 annotation_types / colors 條件",
         )
 
-    profile = get_profile(request.profile)
     if profile.is_default:
         return _write_default_cards(request, src, cite_key, anns, all_keys, warnings, emit)
     return _write_profile_cards(request, profile, src, cite_key, anns, all_keys, warnings, emit)
@@ -1431,7 +1449,17 @@ def _card_fields(request, src, cite_key: str, ann: Dict[str, Any], today: str) -
         "tags": list(dict.fromkeys(tags)),
         "created": today,
     }
-    return {"text": text, "comment": comment, "page": page, "label": label, "fm": fm}
+    # vault profile 的全人工卡：標題 = Zotero 筆記第一行；其餘行 = 「## 說明」；沒寫筆記時取畫線開頭並標 card/untitled
+    lines = [ln.strip() for ln in comment.splitlines()]
+    first = next((i for i, ln in enumerate(lines) if ln), None)
+    if first is not None:
+        title, untitled = lines[first], False
+        explanation = "\n".join(lines[first + 1:]).strip()
+        explanation = re.sub(r"\n{3,}", "\n\n", explanation)
+    else:
+        title, untitled, explanation = _short_label(text) or ann["key"], True, ""
+    return {"text": text, "comment": comment, "page": page, "label": label, "fm": fm, "color": color,
+            "title": title, "untitled": untitled, "explanation": explanation}
 
 
 def _write_default_cards(request, src, cite_key, anns, all_keys, warnings, emit) -> ZoteroCardsResult:
@@ -1564,6 +1592,28 @@ def _guard_foreign_folder(index_path: Path, card_dir: Path, safe_key: str) -> No
                 f"cards/ 內已有 {len(foreign)} 張不是由 Zotero 標注產生的卡片：{card_dir}", hint=hint)
 
 
+def _comment_rest(comment: str) -> str:
+    """Zotero 筆記去掉第一行（第一行已是卡片標題），主筆記清單只列其餘部分。"""
+    lines = comment.strip().splitlines()
+    return "\n".join(lines[1:]).strip() if lines else ""
+
+
+def _profile_card_fm(profile, f: Dict[str, Any]) -> Dict[str, Any]:
+    """全人工卡的 frontmatter：title（人寫）、description（逐字原文）、type（由顏色決定），其餘為機械欄位。"""
+    tags = list(f["fm"]["tags"])
+    if f["untitled"]:
+        tags.append("card/untitled")
+    fm: Dict[str, Any] = {"title": f["title"], "aliases": [f["title"]], "description": f["text"] or None}
+    ctype = profile.color_types.get(f["color"])
+    if ctype:
+        fm["type"] = ctype
+    fm.update({k: v for k, v in f["fm"].items() if k not in ("title", "aliases", "tags", "created")})
+    fm["tags"] = list(dict.fromkeys(tags))
+    fm["imported_from"] = "zotero"
+    fm["created"] = f["fm"]["created"]
+    return fm
+
+
 def _write_profile_cards(request, profile, src, cite_key, anns, all_keys, warnings, emit) -> ZoteroCardsResult:
     """vault profile：主筆記 + cards/{citekey}-NNN.md。
 
@@ -1600,6 +1650,7 @@ def _write_profile_cards(request, profile, src, cite_key, anns, all_keys, warnin
     card_dir.mkdir(parents=True, exist_ok=True)
     for att, ann in anns:
         f = _card_fields(request, src, cite_key, ann, today)
+        f["label"] = f["title"]
         rec = reg["cards"].get(ann["key"])
         if rec is None:
             number = card_numbers.assign(reg, ann["key"], label=f["label"], quote=f["text"], page=f["page"],
@@ -1617,10 +1668,10 @@ def _write_profile_cards(request, profile, src, cite_key, anns, all_keys, warnin
                 continue
             rec.update(label=f["label"], quote=f["text"], page=f["page"], comment=f["comment"])
         existed = path.exists()
-        fm = {"title": f["fm"]["title"], "description": f["text"] or None}
-        fm.update({k: v for k, v in f["fm"].items() if k != "title"})
+        fm = _profile_card_fm(profile, f)
         _write_keep_eol(path, card_tpl.render(
-            frontmatter=_frontmatter(fm), quote=f["text"], comment=f["comment"], cite_key=cite_key,
+            frontmatter=_frontmatter(fm), quote=f["text"], comment=f["comment"], explanation=f["explanation"],
+            title=f["title"], cite_key=cite_key,
             page=f["page"], open_link=open_pdf_link(att["key"], f["page"], ann["key"]),
             index_name=index_path.stem,
         ).strip() + "\n")
@@ -1646,7 +1697,7 @@ def _write_profile_cards(request, profile, src, cite_key, anns, all_keys, warnin
             "label": fm.get("title") or rec.get("label") or name,
             "quote": fm.get("description") or rec.get("quote") or "",
             "page": fm.get("page") or rec.get("page"),
-            "comment": rec.get("comment") or "",
+            "comment": _comment_rest(rec.get("comment") or ""),
         })
     _write_main_note(profile, index_path, src, cite_key, entries, today)
 
