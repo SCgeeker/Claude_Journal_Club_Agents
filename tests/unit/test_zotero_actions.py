@@ -159,6 +159,14 @@ def test_open_obsidian_ignored_for_staging(tmp_path):
 
 
 @needs_node
+def test_harness_stale_venv_hint(tmp_path):
+    """舊 .venv（套件化前的進入點）：提示 uv sync"""
+    out = _harness(tmp_path, "claude-lit-slides-note", "--fake-stale-venv")
+    flat = out.replace("\n", "").replace(" ", "")
+    assert "沒有收到結果" in flat and "結束碼：1" in flat and "執行uvsync" in flat
+
+
+@needs_node
 def test_harness_error_first_line(tmp_path):
     out = _harness(tmp_path, "claude-lit-cards", "--fake-error")
     lines = [l for l in out.splitlines() if l.startswith("  ")]

@@ -291,6 +291,10 @@ async function run(targets, notices = []) {
     if (exitCode !== null) lines.push("結束碼：" + exitCode);
     lines.push("uv：" + uv.path);
     if (out) lines.push("輸出結尾：" + out.trim().slice(-200));
+    // 動作以 uv run --no-sync 執行；更新程式碼後沒重建 .venv，舊的進入點會找不到模組
+    if (/ModuleNotFoundError|No module named/.test(out || "")) {
+      lines.push("💡 專案的 .venv 是舊版建的：關閉使用本專案的 MCP server 後，在專案資料夾執行 uv sync，再重試");
+    }
     lines.push("詳見 " + LOG + "（在專案資料夾內）");
     popup(CONFIG.title, lines, 0);
     return;

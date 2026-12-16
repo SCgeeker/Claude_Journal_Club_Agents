@@ -27,6 +27,7 @@ const actionKey = argv.find((a, i) => !a.startsWith("--") && !["--file", "--home
 const file = path.resolve(opt("--file") || path.join(repo, "output", "zotero-actions", "claude-lit-actions.yml"));
 const fakeOk = flag("--fake-ok");
 const fakeError = flag("--fake-error");
+const fakeStale = flag("--fake-stale-venv");   // 舊 .venv：進入點找不到模組、沒有 JSON
 const home = opt("--home") || os.homedir();
 const itemKey = process.env.CLAUDE_LIT_ITEM || "ABCD1234";
 
@@ -68,9 +69,11 @@ const fakeResult = notesAction
                   output_dir: "/repo/output/zotero_cards/Guest-2025a", staging: true,
                   new_cards: ["Guest-2025a-012", "Guest-2025a-013", "Guest-2025a-014", "Guest-2025a-020"],
                   warnings: ["1 個圖片標注（框選的圖）未轉成卡片"], open_uri: "obsidian://open?vault=PV&file=x.md" }] };
-const fake = fakeOk || fakeError;
+const fake = fakeOk || fakeError || fakeStale;
 
 function execCLI(cmd, args) {
+  if (fakeStale) return { out: 'File "D:\\repo\\.venv\\Scripts\\slides.exe\\__main__.py", line 4, in <module>\n'
+    + "from make_slides import main\nModuleNotFoundError: No module named 'make_slides'\n", exitCode: 1 };
   if (fake) return { out: "⏳ 進度\n" + JSON.stringify(fakeResult) + "\n", exitCode: fakeError ? 1 : 0 };
   try {
     return { out: execFileSync(cmd, args, { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }), exitCode: 0 };
