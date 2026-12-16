@@ -8,6 +8,7 @@
 - [ ] **Zotero 卡片與 vault 既有卡片檔名衝突**：新卡從 001 編號，與 vault 既有 `{citekey}-NNN.md`（多為 AI 卡片，沒有 `zotero_annotation`，`import-numbers` 無法匯入）同名，複製會覆蓋卡片與主筆記。ProgramVerse 有 115 個論文資料夾含編號卡片。可考慮讓新卡接在既有最大編號之後，主筆記另議。
 - [ ] **圖片標注的註解未進卡片**：框選圖片不轉成卡片，連同讀者寫的註解一併略過（Bocanegra-2022 有 6 條），目前只警告圖片數。
 - [ ] **筆記轉摘要的細節**：重寫後的轉述偶有殘字（10 次中 1 次）；AI 摘要筆記的「claude-lit 生成」說明行被當成摘錄；跨篇比較通過核對的比例偏低。
+- [ ] **簡報摘要筆記沒有逐條核對原文**：Poldrack-2026 第 1 章約百條中有 3 條轉述超出原文（如把 on par with human coders 寫成「達到甚至超越」、把一個案例寫成「往往是主因」、把只提到預先註冊寫成「提供重要基礎設施」）。可評估沿用筆記轉摘要的轉述核對（另一次模型呼叫比對該段原文），或只標示未核對。2026-12-16 本機驗收發現，待維護者決定。
 - [ ] **移除停止開發的工具**：`zettel` 與非 Zotero 來源的 `slides`。使用一學期後再評估（自 2026-12-14 起），移除前確認沒有人依賴。
 
 已完成：Zotero 優先的閱讀流程（zotero-first-reading）、PDF 版面抽取 → `changes/archive/`（layout-aware-extraction）、Zotero 右鍵動作（add-zotero-actions-trigger）、右鍵動作匯入檔（add-zotero-actions-installer）、既有問題修正（fix-zotero-backlog）
