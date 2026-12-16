@@ -38,6 +38,12 @@ uv sync
 uv sync --reinstall
 ```
 
+Zotero 右鍵動作出現 `No module named 'make_slides'`：`.venv` 是 0.12.0 套件化之前建的。右鍵動作以 `uv run --no-sync` 執行，不會自動重建；先關掉使用本專案的 MCP server，再在專案資料夾執行 `uv sync`。
+
+### Zotero 拒絕寫入金鑰（401）
+
+`ZOTERO_LOCAL_API_KEY` 只能在核發它的那台 Zotero 使用。從另一台電腦複製來，或授權時沒選「永遠允許」，都會 401。在這台執行 `uv run zotero-lit auth`、選「永遠允許」，把新金鑰填進這台的 `.env`。多台電腦的設定見 `scripts/zotero-actions/README.md`「多台電腦」。
+
 ### Python 版本不符（SyntaxError）
 
 需要 Python 3.10+：
