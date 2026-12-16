@@ -70,13 +70,15 @@ def by_number(reg: Dict[str, Any]) -> Dict[int, str]:
 
 
 def assign(reg: Dict[str, Any], ann_key: str, *, label: str, quote: str, page: Optional[str],
-           comment: str = "") -> int:
-    """新標注給下一個編號（最大編號 + 1，刪除過的編號不重用）。"""
+           comment: str = "", pdf: Optional[str] = None) -> int:
+    """新標注給下一個編號（最大編號 + 1，刪除過的編號不重用）。pdf：書目有多個 PDF 時的附件名稱。"""
     reg["max_number"] = int(reg.get("max_number") or 0) + 1
     reg["cards"][ann_key] = {
         "number": reg["max_number"], "label": label, "quote": quote, "page": page, "comment": comment,
         "added": datetime.now().strftime("%Y-%m-%d"),
     }
+    if pdf:
+        reg["cards"][ann_key]["pdf"] = pdf
     return reg["max_number"]
 
 

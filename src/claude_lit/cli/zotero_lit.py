@@ -11,7 +11,8 @@
 
 加 --json 時進度寫到 stderr，stdout 只輸出一行結果 JSON（給 Zotero Actions & Tags 腳本用）。
 
-ITEM 可為 Zotero item key（8 碼）、zotero://select 連結或 citekey。
+ITEM 可為 Zotero item key（8 碼）、zotero://select 連結或 citekey；也可給 PDF 附件的 key，
+只處理該 PDF（分章節的書：書目有多個 PDF 時，highlights 必須指定附件，cards 只轉該 PDF 的畫線）。
 簡報摘要回寫 Zotero 筆記用：uv run slides --zotero ITEM --zotero-note
 """
 
@@ -240,7 +241,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_auth.set_defaults(func=cmd_auth)
 
     p_hl = sub.add_parser("highlights", help="生成畫線候選提示")
-    p_hl.add_argument("item", nargs="?", help="Zotero item key / zotero://select 連結 / citekey")
+    p_hl.add_argument("item", nargs="?", help="Zotero item key / zotero://select 連結 / citekey / PDF 附件 key")
     p_hl.add_argument("--pdf", type=Path, help="改用本機 PDF（不經 Zotero）")
     p_hl.add_argument("--note", action="store_true", help="存成該書目的 Zotero 子筆記")
     p_hl.add_argument("--max", type=int, default=20, help="最多候選段數（預設 20）")
@@ -253,7 +254,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_hl.set_defaults(func=cmd_highlights)
 
     p_cards = sub.add_parser("cards", help="由 Zotero 畫線與筆記生成 Markdown 卡片")
-    p_cards.add_argument("item", nargs="+", help="Zotero item key / zotero://select 連結 / citekey（可多個）")
+    p_cards.add_argument("item", nargs="+", help="Zotero item key / zotero://select 連結 / citekey / PDF 附件 key（可多個）")
     p_cards.add_argument("--out", type=Path, help="輸出目錄（可直接指向 vault 暫存區）")
     p_cards.add_argument("--citekey", help="覆寫自動解析的 citekey")
     p_cards.add_argument("--types", default="highlight,underline,note,text",

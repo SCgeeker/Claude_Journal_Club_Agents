@@ -112,7 +112,7 @@ uv run zotero-lit actions                         # 產生 Zotero 右鍵動作�
 
 PDF 抽取依頁面幾何判斷版面：支援單欄、雙欄、三欄，標題與摘要等全寬區塊先輸出，正文繞過頁中的全寬圖表；平台封面頁、下載浮水印、稿件行號不進正文。版面無法可靠判定的頁會列在警告中。本工具只處理可直接複製文字的 PDF：掃描檔（含加了 OCR 文字層者）與字型無法解碼（抽出的文字多為 `(cid:N)`）的 PDF 會直接報錯；帶浮水印的未定稿（Accepted Article、preprint 等）照常處理，但會提示改用正式出版的 PDF。抽取品質可用 `scripts/eval_layout.py` 對自己的 Zotero 庫評估（期刊 PDF 不進版控）。
 
-設定：Zotero 設定 → 進階 → 勾選「允許此電腦上的其他應用程式與 Zotero 通訊」。寫入筆記需金鑰：Zotero 10+ 執行 `uv run zotero-lit auth`（每台電腦各自取得，`.env` 不要跨電腦同步；見 `scripts/zotero-actions/README.md`「多台電腦」），舊版填 `ZOTERO_API_KEY` + `ZOTERO_LIBRARY_ID`（見 `.env.example`）。citekey 依序取 Zotero 原生欄位 → Extra 的 `Citation Key:` → Better BibTeX → `Author-Year`。卡片與索引模板在 `templates/markdown/zotero_annotation_*.jinja2`，可依 vault 格式改寫。
+設定：Zotero 設定 → 進階 → 勾選「允許此電腦上的其他應用程式與 Zotero 通訊」。寫入筆記需金鑰：Zotero 10+ 執行 `uv run zotero-lit auth`（每台電腦各自取得，`.env` 不要跨電腦同步；見 `scripts/zotero-actions/README.md`「多台電腦」），舊版填 `ZOTERO_API_KEY` + `ZOTERO_LIBRARY_ID`（見 `.env.example`）。**分章節的書**（一個書目掛多個 PDF）：請選要處理的章節 PDF 附件，或在該 PDF 的閱讀器中執行（CLI 可直接傳附件 key）；選書目會列出附件並停止，不會猜用哪個 PDF。筆記標題與檔名會標示所用的 PDF，各章的摘要各自保留；轉成卡片選章節 PDF 時只轉該章的畫線。citekey 依序取 Zotero 原生欄位 → Extra 的 `Citation Key:` → Better BibTeX → `Author-Year`。卡片與索引模板在 `templates/markdown/zotero_annotation_*.jinja2`，可依 vault 格式改寫。
 
 **卡片輸出與編號**：`--profile staging`（右鍵動作預設）把 ACT 格式的卡片輸出到專案 `output/zotero_cards/{citekey}/`（`{citekey}.md` 主筆記 + `cards/{citekey}-NNN.md`），不需設定 vault 路徑，再由你把**新卡**複製進 vault；vault 中已編修的主筆記只需更新卡片清單區，不要整檔覆蓋。編號記在不隨卡片資料夾搬走的編號紀錄（`~/.claude_lit/card_numbers/{item_key}.json`，可用 `CLAUDE_LIT_STATE_DIR` 改位置），含每張卡的標題、引文與頁碼：
 - 輸出資料夾清空或搬走後重跑，已交付的卡片不會重建（結果的「已交付」），新畫線接在最大編號之後；主筆記清單仍列出全部卡片。

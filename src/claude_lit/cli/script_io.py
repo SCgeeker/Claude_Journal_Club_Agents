@@ -137,6 +137,8 @@ def ok_detail(data: Dict[str, Any]) -> str:
         parts.append(f"note={data['zotero_note_key']}" + ("(覆寫)" if data.get("zotero_note_updated") else ""))
     if data.get("zotero_item_key"):
         parts.append(f"parent={data['zotero_item_key']}")
+    if data.get("zotero_attachment_key"):
+        parts.append(f"pdf={data.get('pdf_name') or ''}({data['zotero_attachment_key']})")
     if (data.get("batches") or 1) > 1:
         parts.append(f"batches={data['batches']}")
     if "created" in data:

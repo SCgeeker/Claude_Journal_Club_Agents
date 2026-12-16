@@ -11,6 +11,7 @@
 //   --select-items  筆記轉摘要：改為選取書目（測「請選取筆記」）；預設選取兩則筆記
 //   --select-annotations  筆記轉摘要：選取兩則筆記加一個 PDF 畫線（測「略過」提示）；
 //                         搭配 --select-items 時只選畫線
+//   --select-chapters  選取同一書目的兩個章節 PDF 附件（測逐章處理）
 // ITEM 預設 ABCD1234，可用環境變數 CLAUDE_LIT_ITEM 指定。
 import fs from "fs";
 import os from "os";
@@ -106,7 +107,7 @@ const Zotero = {
   isWin: process.platform === "win32",
   debug: () => {},
   Libraries: { userLibraryID: 1 },
-  Items: { get: () => regular },
+  Items: { get: (id) => (id === 7 ? regular : id === 8 ? attachment : regular) },
   getMainWindow: () => ({}),
   Utilities: { Internal: { subprocess: async () => { throw new Error("harness：不應走到備援"); } } },
   ProgressWindow: class {
@@ -125,7 +126,10 @@ const IOUtils = { exists: async (p) => fs.existsSync(p) };
 
 const regular = { key: itemKey, parentID: null, libraryID: 1, isRegularItem: () => true,
                   getField: () => "一篇標題很長很長的測試論文：用來確認彈窗第一行不會超出螢幕寬度" };
-const attachment = { key: "PDF00001", parentID: 7, libraryID: 1, isRegularItem: () => false };
+const pdf = (key, filename) => ({ key, parentID: 7, libraryID: 1, isRegularItem: () => false,
+                                  isPDFAttachment: () => true, attachmentFilename: filename,
+                                  getField: () => "Full Text PDF" });
+const attachment = pdf("PDF00001", "Book 1.pdf");
 const note = (key, title) => ({ key, parentID: 7, libraryID: 1, isRegularItem: () => false, isNote: () => true,
                                 getNoteTitle: () => title, getField: () => title });
 const annotation = { key: "ANNO0001", parentID: 8, libraryID: 1, isRegularItem: () => false,
@@ -134,7 +138,8 @@ const withAnnos = flag("--select-annotations");
 const items = reader ? undefined
   : notesAction && withAnnos && flag("--select-items") ? [annotation]
   : selectNotes ? [note("NOTE0001", "我的閱讀筆記"), note("NOTE0002", "簡報摘要"), ...(withAnnos ? [annotation] : [])]
-  : [regular, attachment];
+  : flag("--select-chapters") ? [attachment, pdf("PDF00002", "Book 2.pdf"), attachment]
+  : [regular];
 const item = reader ? attachment : undefined;
 
 const fn = new Function("items", "item", "require", "ChromeUtils", "PathUtils", "IOUtils",

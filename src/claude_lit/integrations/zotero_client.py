@@ -222,12 +222,31 @@ class ZoteroClient:
                     hint="改用 item key（8 碼）或 Better BibTeX 的 zotero://select 連結",
                 )
             item = matched[0]
-        # 附件 / 標注 → 往上爬
+        return self._climb(item)[0]
+
+    def _climb(self, item: Dict[str, Any]) -> Tuple[Dict[str, Any], Optional[Dict[str, Any]]]:
+        """附件 / 標注 → 往上爬到頂層書目；回傳 (書目, 途經的附件或 None)。"""
+        attachment = None
         hops = 0
         while item.get("itemType") in _NON_TOP_LEVEL and item.get("parentItem") and hops < 3:
+            if item.get("itemType") == "attachment" and attachment is None:
+                attachment = item
             item = self.get_item(item["parentItem"])
             hops += 1
-        return item
+        if item.get("itemType") == "attachment" and attachment is None:
+            attachment = item   # 獨立附件（沒有書目）
+        return item, attachment
+
+    def resolve_ref(self, ref: str) -> Tuple[Dict[str, Any], Optional[Dict[str, Any]]]:
+        """同 resolve_item，但保留使用者指定的附件：回傳 (頂層書目, 附件 data 或 None)。
+
+        給的是附件 key 時回傳該附件；給的是 PDF 畫線（標注）時回傳畫線所屬的附件；
+        給的是書目、citekey 或子筆記時附件為 None。
+        """
+        key = parse_item_ref(ref)
+        if not key:
+            return self.resolve_item(ref), None
+        return self._climb(self.get_item(key))
 
     def pdf_attachments(self, item_key: str) -> List[Dict[str, Any]]:
         return [

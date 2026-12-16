@@ -245,6 +245,28 @@ function topLevel(it) {
   return it;
 }
 
+function isPDF(it) {
+  return !!(it && typeof it.isPDFAttachment === "function" && it.isPDFAttachment());
+}
+
+// 選取的項目 → 要處理的對象：PDF 附件（含閱讀器中開啟的 PDF、PDF 上的畫線）只處理該 PDF，
+// 其餘往上找書目。分章節的書（一個書目多個 PDF）因此能逐章處理，不會用到書目的第一個 PDF。
+function targetOf(it) {
+  if (it && typeof it.isAnnotation === "function" && it.isAnnotation() && it.parentID) {
+    it = Zotero.Items.get(it.parentID);
+  }
+  if (isPDF(it) && it.parentID) return topLevel(it) ? it : null;
+  return topLevel(it);
+}
+
+function targetTitle(t) {
+  if (!isPDF(t)) return t.getField("title");
+  const parent = topLevel(t);
+  let name = "";
+  try { name = t.attachmentFilename || t.getField("title"); } catch (e) { /* 沒有檔名 */ }
+  return (parent ? parent.getField("title") : "") + (name ? `（${name}）` : "");
+}
+
 // 筆記轉摘要：只取「我的文庫」中的筆記，依選取順序
 function noteTargets(list) {
   const seen = new Set();
@@ -260,7 +282,7 @@ async function run(targets, notices = []) {
   const keys = targets.map(t => t.key);
   const titles = {};
   for (const t of targets) {
-    try { titles[t.key] = t.getField("title"); } catch (e) { /* 沒有標題就用 key */ }
+    try { titles[t.key] = targetTitle(t); } catch (e) { /* 沒有標題就用 key */ }
   }
   if (CONFIG.action === "notes-summary" && keys.length) {
     // 多則筆記一次處理，結果以 key 串接為識別
@@ -310,13 +332,14 @@ async function run(targets, notices = []) {
   }
 }
 
+// 以附件或書目去重：同時選同一本書的多個章節 PDF 時逐章處理
 function uniqueTargets(list) {
   const seen = new Set();
-  return list.map(topLevel).filter(t => t && !seen.has(t.key) && seen.add(t.key));
+  return list.map(targetOf).filter(t => t && !seen.has(t.key) && seen.add(t.key));
 }
 
 if (CONFIG.mode === "reader") {
-  // reader 選單：item 為目前開啟的 PDF 附件，往上找書目
+  // reader 選單：item 為目前開啟的 PDF 附件，只處理這個 PDF
   const target = (typeof item !== "undefined" && item) || (typeof items !== "undefined" && items && items[0]);
   await run(uniqueTargets(target ? [target] : []));
 } else {
