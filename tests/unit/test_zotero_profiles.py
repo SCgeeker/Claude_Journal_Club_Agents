@@ -124,9 +124,9 @@ class TestActLayout:
         assert "- **註解**" not in body
         # 第四輪：保留「概念網絡圖」「Connection Gear」標題（vault 審閱腳本以此定位），內容留空
         heads = [l for l in body.splitlines() if l.startswith("# ")]
-        assert heads == ["# 📚 卡片清單", "# 概念網絡圖", "# Connection Gear"]
+        assert heads == ["# 📚 卡片清單", "# 🗺️ 概念網絡圖", "# Connection Gear⚙️"]
         tail = body.split("<!-- /claude-lit:cards -->", 1)[1]
-        assert tail.strip() == "# 概念網絡圖\n\n\n# Connection Gear"
+        assert tail.strip() == "# 🗺️ 概念網絡圖\n\n\n# Connection Gear⚙️"
         assert "zotero://select/library/items/ABCD1234" in body
 
     def test_card_description_verbatim_and_sections(self, client, tmp_path):
@@ -201,7 +201,7 @@ class TestActLayout:
         main = Path(res.index_file)
         text = main.read_text(encoding="utf-8")
         text = text.replace("conn: []", 'conn:\n- "[[🔗Embodied concepts]]"')
-        text = text.replace("# 概念網絡圖", "# 概念網絡圖\n\n我寫的段落")
+        text = text.replace("# 🗺️ 概念網絡圖", "# 🗺️ 概念網絡圖\n\n我寫的段落")
         main.write_text(text, encoding="utf-8")
         card2 = tmp_path / KEY / "cards" / CARD2
         card2.write_text(card2.read_text(encoding="utf-8") + "\n人加的一行\n", encoding="utf-8")

@@ -343,11 +343,11 @@ profile 輸出的卡片檔名 MUST 為 `{citekey}-NNN.md`（至少三位數的�
 - **THEN** 專案位置與 `uv` 路徑都是待填參數，沒有實際路徑
 
 ### Requirement: act 主筆記格式
-主筆記 MUST 依序含書目 frontmatter、Zotero 連結、卡片清單標記區（每張卡列出畫線原文，有註解時加一行註解），以及之後內容留空的 `# 概念網絡圖` 與 `# Connection Gear` 兩個一級標題（vault 端審閱腳本以它們定位）。工具 MUST NOT 產生這兩節的內容；重跑時 MUST 只更新標記區。frontmatter 的 `type` MUST 為 BibTeX entry type（無對應者為 `misc`），`access` MUST 為書目網址，無網址時為 DOI 連結，`authors` MUST 為 `Last, F., & Last, F.` 格式。
+主筆記 MUST 依序含書目 frontmatter、Zotero 連結、卡片清單標記區（每張卡列出畫線原文，有註解時加一行註解），以及之後內容留空的 `# 🗺️ 概念網絡圖` 與 `# Connection Gear⚙️` 兩個一級標題（vault 端審閱腳本以它們定位）。工具 MUST NOT 產生這兩節的內容；重跑時 MUST 只更新標記區。frontmatter 的 `type` MUST 為 BibTeX entry type（無對應者為 `misc`），`access` MUST 為書目網址，無網址時為 DOI 連結，`authors` MUST 為 `Last, F., & Last, F.` 格式。
 
 #### Scenario: 新建主筆記
 - **WHEN** 第一次為一篇論文轉成卡片
-- **THEN** 一級標題依序為 `# 📚 卡片清單`、`# 概念網絡圖`、`# Connection Gear`，後兩節沒有內容
+- **THEN** 一級標題依序為 `# 📚 卡片清單`、`# 🗺️ 概念網絡圖`、`# Connection Gear⚙️`，後兩節沒有內容
 
 #### Scenario: 重跑保留人寫的內容
 - **WHEN** 人在「概念網絡圖」下寫了段落，之後新增畫線再重跑
