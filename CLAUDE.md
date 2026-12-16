@@ -13,6 +13,8 @@
 - **簡報檔與摘要筆記** (`uv run slides --zotero`): 版面感知抽取（`api.zotero.extract_pdf`）、參考文獻只從正文剝除、長論文分批（`api/slide_input.py`，`--max-chars`／`SLIDES_MAX_CHARS`，預設 120,000、最多 6 批）
 - **筆記轉摘要** (`uv run zotero-lit notes-summary NOTE... [--note]`，`api/notes_summary.py`): 只根據 Zotero 筆記；每個重點附逐字引文（grounding checker 比對來源筆記，對不上即捨棄）、「我的註解」由程式附上；未畫線部分只列短詞。右鍵「筆記轉摘要」走此流程
 - **筆記轉簡報檔** (`uv run slides --from-note [--zotero-note]`): 保留，但每次警告內容可能超出筆記（`deprecation.NOTES_SLIDES`）
+- **全人工卡片**（vault profile，`human-written-cards`）: `title` = Zotero 註解第一行（無註解取畫線開頭＋`card/untitled`）、`description` = 畫線原文、`type` 由顏色決定；內文為引文 → 出處行 → `## 說明`（註解其餘部分，可空），沒有模型文字。顏色規則在 `config/vault_profiles.yaml`（黃紅洋紅紫成卡、藍有註解才成卡、綠橘灰留在 Zotero；`--colors` 優先）
+- **分章節的書**（`chapter-pdf-attachments`）: ITEM 可為 PDF 附件 key，只處理該 PDF；書目有多個 PDF 時摘要與畫線候選報錯並列出附件（不猜）；生成筆記以附件區分、標題標示 PDF；卡片選附件只轉該章，編號整本共用
 - **卡片編號紀錄** (`api/card_numbers.py`): `~/.claude_lit/card_numbers/{item_key}.json`（`CLAUDE_LIT_STATE_DIR`）；只增不減、已交付不重建；`staging` profile 為右鍵預設（輸出到 `output/zotero_cards/`）；`zotero-lit import-numbers DIR` 唯讀匯入
 - **簡報格式**：`slides` 預設 `comprehensive`；不加 Q&A／致謝／提問結尾頁（`api.slides.drop_closing_slides`）
 - **設定助手** (`uv run setup`): 偵測 LLM 連線、給出設定建議
@@ -182,4 +184,4 @@ output/zettelkasten_notes/
 ---
 
 **版本**: 0.12.0
-**更新日期**: 2026-12-13（Zotero 優先：zettel 與非 Zotero 來源的 slides 停止開發，見 openspec/changes/archive/2026-12-14-zotero-first-reading）
+**更新日期**: 2026-12-16（全人工卡片與顏色規則、分章節 PDF，見 openspec/changes/archive/2026-12-16-human-written-cards、2026-12-16-chapter-pdf-attachments）

@@ -11,4 +11,4 @@
 - [ ] **簡報摘要筆記沒有逐條核對原文**：Poldrack-2026 第 1 章約百條中有 3 條轉述超出原文（如把 on par with human coders 寫成「達到甚至超越」、把一個案例寫成「往往是主因」、把只提到預先註冊寫成「提供重要基礎設施」）。可評估沿用筆記轉摘要的轉述核對（另一次模型呼叫比對該段原文），或只標示未核對。2026-12-16 本機驗收發現，待維護者決定。
 - [ ] **移除停止開發的工具**：`zettel` 與非 Zotero 來源的 `slides`。使用一學期後再評估（自 2026-12-14 起），移除前確認沒有人依賴。
 
-已完成：Zotero 優先的閱讀流程（zotero-first-reading）、PDF 版面抽取 → `changes/archive/`（layout-aware-extraction）、Zotero 右鍵動作（add-zotero-actions-trigger）、右鍵動作匯入檔（add-zotero-actions-installer）、既有問題修正（fix-zotero-backlog）
+已完成：全人工卡片與顏色規則（human-written-cards）、分章節 PDF（chapter-pdf-attachments）、Zotero 優先的閱讀流程（zotero-first-reading）、PDF 版面抽取 → `changes/archive/`（layout-aware-extraction）、Zotero 右鍵動作（add-zotero-actions-trigger）、右鍵動作匯入檔（add-zotero-actions-installer）、既有問題修正（fix-zotero-backlog）
