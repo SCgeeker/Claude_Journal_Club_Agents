@@ -39,6 +39,16 @@
 
 之後專案搬家、換電腦或更新本工具，重新執行第 4 步再匯入即可：key 固定，會覆蓋舊版、不會重複。
 
+## 多台電腦
+
+每台電腦都要各自做一次下列設定：
+
+- **`.env` 不要跨電腦同步**（雲端硬碟、同步工具請排除它）：裡面的 local key 與路徑都只對該台有效。
+- **`ZOTERO_LOCAL_API_KEY` 每台各自取得**：local key 由該台 Zotero 核發，只能在那台用；把另一台的金鑰複製過來，寫入筆記會得到「Zotero 拒絕寫入金鑰（401）」。在該台執行 `uv run zotero-lit auth`，Zotero 跳出視窗時選「永遠允許」。
+- **每次更新程式後執行 `uv sync`**（先關掉使用本專案的 MCP server）：右鍵動作不會自動重建 `.venv`。舊 `.venv` 會出現 `ModuleNotFoundError`（例如 `No module named 'make_slides'`）。
+- **右鍵動作也要在該台重新產生與匯入**（上方第 4、5 步），匯入檔裡是該台的專案與 uv 位置。
+- 在本機分支（例如沒有對應遠端的 `develop`）上，`git pull` 要指定來源：`git pull origin zotero-obsidian-workflow`。
+
 ### 選項
 
 | 選項 | 用途 |

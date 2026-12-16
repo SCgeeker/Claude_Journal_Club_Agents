@@ -141,7 +141,7 @@ async def generate_slides(
 ) -> SlideResult:
     """從 Zotero 書目或 Zotero 筆記生成學術簡報檔（Markdown/PPTX）。
 
-    zotero_item：item key、zotero://select 連結或 citekey；PDF 直接從本機 Zotero 取得，
+    zotero_item：item key、zotero://select 連結、citekey 或 PDF 附件 key（書目有多個 PDF 時須指定附件）；PDF 直接從本機 Zotero 取得，
     以版面感知抽取、剝除參考文獻；超過 max_chars（預設 SLIDES_MAX_CHARS 或 120000 字元）
     時自動分批整理後合併（超過 6 批會停止並建議改用筆記）。zotero_note=True 時把簡報摘要
     存成該書目的 Zotero 子筆記。

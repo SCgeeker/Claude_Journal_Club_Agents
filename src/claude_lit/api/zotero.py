@@ -121,6 +121,33 @@ class ZoteroSource:
     cite_key: Optional[str]
     attachments: List[Dict[str, Any]]
     pdf_path: Optional[Path] = None
+    # 實際處理的 PDF 附件：使用者指定的附件（選章節 PDF、在閱讀器執行），或書目唯一的 PDF
+    attachment: Optional[Dict[str, Any]] = None
+    attachment_selected: bool = False   # 使用者明確指定了附件
+
+    @property
+    def multi_pdf(self) -> bool:
+        return len(self.attachments) > 1
+
+    @property
+    def attachment_key(self) -> Optional[str]:
+        return self.attachment["key"] if self.attachment else None
+
+    @property
+    def pdf_name(self) -> Optional[str]:
+        return attachment_name(self.attachment) if self.attachment else None
+
+    @property
+    def label(self) -> str:
+        """標題；書目有多個 PDF 時附上所用的 PDF（如「書名（Poldrack-2026 1.pdf）」）。"""
+        if self.multi_pdf and self.pdf_name:
+            return f"{self.title}（{self.pdf_name}）"
+        return self.title
+
+
+def attachment_name(att: Dict[str, Any]) -> str:
+    """附件顯示名稱：檔名優先（章節 PDF 的附件標題常都是「Full Text PDF」）。"""
+    return (att.get("filename") or att.get("title") or att.get("key") or "").strip()
 
 
 def _zotero_call(fn, *args, **kwargs):
@@ -130,11 +157,29 @@ def _zotero_call(fn, *args, **kwargs):
         raise ZoteroError(str(e), hint=e.hint) from e
 
 
+def _multi_pdf_error(title: str, attachments: List[Dict[str, Any]]) -> ZoteroError:
+    names = [attachment_name(a) for a in attachments]
+    shown = "、".join(names[:8]) + (f" 等 {len(names)} 個" if len(names) > 8 else "")
+    return ZoteroError(
+        f"「{title}」有 {len(names)} 個 PDF 附件：{shown}",
+        hint="請改選要處理的 PDF 附件（例如某一章），或在該 PDF 的閱讀器中執行；CLI 可直接傳附件的 key",
+    )
+
+
 def resolve_zotero_source(
     ref: str, client: ZoteroClient, *, need_pdf_path: bool = True
 ) -> ZoteroSource:
-    """item key / select 連結 / citekey → 書目、PDF 附件、本機 PDF 路徑、citekey。"""
-    item = _zotero_call(client.resolve_item, ref)
+    """item key / select 連結 / citekey → 書目、PDF 附件、本機 PDF 路徑、citekey。
+
+    ref 是 PDF 附件（或其畫線）時只用該附件；檔案不在本機或不是 PDF 即報錯，不改用其他附件。
+    ref 是書目時：只有一個 PDF 就用它；有多個 PDF 且需要 PDF 路徑時報錯並列出附件（不猜）。
+    """
+    item, selected = _zotero_call(client.resolve_ref, ref)
+    if selected is not None and selected is item:   # 獨立附件，沒有書目
+        raise ZoteroError(
+            f"附件「{attachment_name(selected)}」不屬於任何書目",
+            hint="請先在 Zotero 為它建立上層書目（右鍵 → 從附件建立上層條目）",
+        )
     key = item["key"]
     attachments = _zotero_call(client.pdf_attachments, key)
     src = ZoteroSource(
@@ -144,19 +189,26 @@ def resolve_zotero_source(
         cite_key=_zotero_call(client.citekey, item),
         attachments=attachments,
     )
+    if selected is not None:
+        if selected.get("contentType") != "application/pdf":
+            raise ZoteroError(
+                f"指定的附件「{attachment_name(selected)}」不是 PDF（{selected.get('contentType') or '未知類型'}）",
+                hint="請選 PDF 附件，或選書目",
+            )
+        src.attachment, src.attachment_selected = selected, True
+    elif len(attachments) == 1:
+        src.attachment = attachments[0]
     if need_pdf_path:
-        if not attachments:
+        if not attachments and src.attachment is None:
             raise ZoteroError(
                 f"「{src.title}」沒有 PDF 附件", hint="請先在 Zotero 為此書目加入 PDF"
             )
-        for att in attachments:
-            path = _zotero_call(client.attachment_path, att)
-            if path:
-                src.pdf_path = path
-                break
+        if src.attachment is None:
+            raise _multi_pdf_error(src.title, attachments)
+        src.pdf_path = _zotero_call(client.attachment_path, src.attachment)
         if src.pdf_path is None:
             raise ZoteroError(
-                f"找不到「{src.title}」的 PDF 檔案位置",
+                f"找不到「{src.label}」的 PDF 檔案位置",
                 hint="在 .env 設定 ZOTERO_DATA_DIR（Zotero 資料目錄，內含 storage/），或確認檔案已下載到本機",
             )
     return src
@@ -285,7 +337,7 @@ def _unchanged_since_write(note: Dict[str, Any], rec: Dict[str, Any]) -> bool:
 
 def upsert_generated_note(
     client: ZoteroClient, item_key: str, note_html: str, tag: str,
-    *, sources: Optional[List[str]] = None,
+    *, sources: Optional[List[str]] = None, attachment: Optional[str] = None, multi_pdf: bool = False,
 ) -> Tuple[str, bool]:
     """寫入工具生成的筆記；回傳 (筆記 key, 是否為覆寫)。
 
@@ -294,6 +346,8 @@ def upsert_generated_note(
     寫入後的版本號記在 ~/.claude_lit/zotero_notes.json（可用 CLAUDE_LIT_STATE_DIR 改位置）。
     sources：產生此筆記的來源筆記 key（筆記轉簡報用）；來源不同時不覆寫、另建新筆記，
     來源筆記本身也絕不被覆寫。
+    attachment：產生此筆記所用的 PDF 附件 key；只覆寫同一附件的筆記（分章節的書，各章各一則）。
+    舊紀錄沒有附件 key 時，書目有多個 PDF（multi_pdf）就不覆寫、另建新筆記。
     """
     state = _load_note_state()
     notes = _zotero_call(client.children, item_key, item_type="note")
@@ -304,6 +358,11 @@ def upsert_generated_note(
             continue
         if sources is not None and (note.get("key") in sources or rec.get("sources") != sources):
             continue
+        if attachment is not None:
+            if rec.get("attachment") is not None and rec["attachment"] != attachment:
+                continue  # 另一個 PDF（另一章）的筆記
+            if rec.get("attachment") is None and multi_pdf:
+                continue  # 舊紀錄不知道用哪個 PDF，不冒險覆寫
         if not _unchanged_since_write(note, rec):
             continue  # 人改過
         # 以目前版本號送出（Zotero 編輯器重存只改版本、不改文字時也能覆寫）
@@ -321,16 +380,19 @@ def upsert_generated_note(
         state[key] = {"parent": item_key, "tag": tag, "version": version, "text_hash": note_text_hash(note_html)}
         if sources is not None:
             state[key]["sources"] = sources
+        if attachment is not None:
+            state[key]["attachment"] = attachment
         _save_note_state(state)
     return key, updated
 
 
 def save_slides_note(
     client: ZoteroClient, item_key: str, title: str, slides: List[Dict[str, str]],
-    *, provider: str = "",
+    *, provider: str = "", attachment: Optional[str] = None, multi_pdf: bool = False,
 ) -> Tuple[str, bool]:
     note_html = slides_to_note_html(title, slides, provider=provider)
-    return upsert_generated_note(client, item_key, note_html, SUMMARY_TAG)
+    return upsert_generated_note(client, item_key, note_html, SUMMARY_TAG,
+                                 attachment=attachment, multi_pdf=multi_pdf)
 
 
 # ── Zotero 筆記 → 簡報來源 ───────────────────────────────────────────────────
@@ -1158,7 +1220,7 @@ def generate_highlight_guide(
     if request.zotero_item:
         client = client or ZoteroClient()
         src = resolve_zotero_source(request.zotero_item, client)
-        pdf_path, title = src.pdf_path, src.title
+        pdf_path, title = src.pdf_path, src.label
     else:
         pdf_path = Path(request.pdf)
         if not pdf_path.exists():
@@ -1230,6 +1292,8 @@ def generate_highlight_guide(
     else:
         stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
         name = src.cite_key if src and src.cite_key else _safe_filename(title)
+        if src and src.cite_key and src.multi_pdf and src.pdf_name:
+            name = f"{name}_{Path(src.pdf_name).stem}"
         out_path = Path("output") / "highlights" / f"{_safe_filename(name)}_{stamp}.md"
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(highlight_guide_markdown(title, cands), encoding="utf-8")
@@ -1237,9 +1301,9 @@ def generate_highlight_guide(
     note_key, note_updated = None, False
     if request.zotero_note and src is not None:
         emit(ProgressEvent(stage="zotero", message="正在存成 Zotero 筆記..."))
-        att_key = src.attachments[0]["key"] if src.attachments else None
         note_key, note_updated = upsert_generated_note(
-            client, src.item_key, highlight_guide_html(title, cands, att_key), HIGHLIGHT_GUIDE_TAG,
+            client, src.item_key, highlight_guide_html(title, cands, src.attachment_key), HIGHLIGHT_GUIDE_TAG,
+            attachment=src.attachment_key, multi_pdf=src.multi_pdf,
         )
 
     return HighlightGuideResult(
@@ -1249,6 +1313,8 @@ def generate_highlight_guide(
         erased=erased,
         provider_used=used_provider,
         zotero_item_key=src.item_key if src else None,
+        zotero_attachment_key=src.attachment_key if src else None,
+        pdf_name=src.pdf_name if src else None,
         zotero_note_key=note_key,
         zotero_note_updated=note_updated,
         warnings=warnings,
@@ -1339,6 +1405,15 @@ def _color_selected(ann: Dict[str, Any], colors: Optional[List[str]]) -> bool:
     return hex_c.lstrip("#") in wanted or color_name(hex_c) in wanted
 
 
+def _profile_color_ok(profile, ann: Dict[str, Any], comment: str) -> bool:
+    """profile 的顏色規則：card_colors 成卡；comment_colors 要有 Zotero 筆記才成卡；其餘留在 Zotero。"""
+    if profile.card_colors is None:
+        return True
+    if profile.card_colors and _color_selected(ann, profile.card_colors):
+        return True
+    return bool(comment) and bool(profile.comment_colors) and _color_selected(ann, profile.comment_colors)
+
+
 def _load_template(relpath: str) -> Template:
     text = resolve_resource(relpath).read_text(encoding="utf-8")
     return Template(text, trim_blocks=True, lstrip_blocks=True)
@@ -1369,13 +1444,17 @@ def generate_zotero_cards(
     if not src.attachments:
         raise ZoteroError(f"「{src.title}」沒有 PDF 附件", hint="請先在 Zotero 為此書目加入 PDF")
 
+    profile = get_profile(request.profile)
     wanted_types = {t.lower() for t in request.annotation_types}
     anns: List[Tuple[Dict[str, Any], Dict[str, Any]]] = []
     all_keys = set()   # 此書目在 Zotero 的全部標注（不受類型、顏色篩選），用於判斷孤兒
     empty = images = 0
+    kept_in_zotero: Dict[str, int] = {}   # 依 profile 顏色規則不成卡的標注，按色名計數
     for att in src.attachments:
         for ann in _zotero_call(client.annotations, att["key"]):
             all_keys.add(ann["key"])
+            if src.attachment_selected and att["key"] != src.attachment_key:
+                continue   # 選了某個 PDF（如某一章）：只轉該 PDF 的畫線；其他 PDF 的畫線仍算在孤兒判斷內
             ann_type = (ann.get("annotationType") or "").lower()
             text = (ann.get("annotationText") or "").strip()
             comment = (ann.get("annotationComment") or "").strip()
@@ -1391,18 +1470,25 @@ def generate_zotero_cards(
                 else:
                     empty += 1
                 continue
+            if not request.colors and not _profile_color_ok(profile, ann, comment):
+                name = color_name(ann.get("annotationColor"))
+                kept_in_zotero[name] = kept_in_zotero.get(name, 0) + 1
+                continue
             anns.append((att, ann))
+    if kept_in_zotero:
+        detail = "、".join(f"{k} {v}" for k, v in sorted(kept_in_zotero.items()))
+        warnings.append(f"{sum(kept_in_zotero.values())} 條標注依顏色規則留在 Zotero、不成卡（{detail}）；"
+                        "要轉成卡片可用 --colors 指定顏色")
     if images:
         warnings.append(f"{images} 個圖片標注（框選的圖）未轉成卡片")
     if empty:
         warnings.append(f"{empty} 條標注沒有文字也沒有筆記，未產生卡片")
     if not anns:
         raise ZoteroError(
-            f"「{src.title}」沒有符合條件的畫線或筆記",
+            f"「{src.label if src.attachment_selected else src.title}」沒有符合條件的畫線或筆記",
             hint="請先在 Zotero reader 畫線；或放寬 annotation_types / colors 條件",
         )
 
-    profile = get_profile(request.profile)
     if profile.is_default:
         return _write_default_cards(request, src, cite_key, anns, all_keys, warnings, emit)
     return _write_profile_cards(request, profile, src, cite_key, anns, all_keys, warnings, emit)
@@ -1431,7 +1517,17 @@ def _card_fields(request, src, cite_key: str, ann: Dict[str, Any], today: str) -
         "tags": list(dict.fromkeys(tags)),
         "created": today,
     }
-    return {"text": text, "comment": comment, "page": page, "label": label, "fm": fm}
+    # vault profile 的全人工卡：標題 = Zotero 筆記第一行；其餘行 = 「## 說明」；沒寫筆記時取畫線開頭並標 card/untitled
+    lines = [ln.strip() for ln in comment.splitlines()]
+    first = next((i for i, ln in enumerate(lines) if ln), None)
+    if first is not None:
+        title, untitled = lines[first], False
+        explanation = "\n".join(lines[first + 1:]).strip()
+        explanation = re.sub(r"\n{3,}", "\n\n", explanation)
+    else:
+        title, untitled, explanation = _short_label(text) or ann["key"], True, ""
+    return {"text": text, "comment": comment, "page": page, "label": label, "fm": fm, "color": color,
+            "title": title, "untitled": untitled, "explanation": explanation}
 
 
 def _write_default_cards(request, src, cite_key, anns, all_keys, warnings, emit) -> ZoteroCardsResult:
@@ -1564,6 +1660,30 @@ def _guard_foreign_folder(index_path: Path, card_dir: Path, safe_key: str) -> No
                 f"cards/ 內已有 {len(foreign)} 張不是由 Zotero 標注產生的卡片：{card_dir}", hint=hint)
 
 
+def _comment_rest(comment: str) -> str:
+    """Zotero 筆記去掉第一行（第一行已是卡片標題），主筆記清單只列其餘部分。"""
+    lines = comment.strip().splitlines()
+    return "\n".join(lines[1:]).strip() if lines else ""
+
+
+def _profile_card_fm(profile, f: Dict[str, Any]) -> Dict[str, Any]:
+    """全人工卡的 frontmatter：title（人寫）、description（逐字原文）、type（由顏色決定），其餘為機械欄位。"""
+    tags = list(f["fm"]["tags"])
+    if f["untitled"]:
+        tags.append("card/untitled")
+    fm: Dict[str, Any] = {"title": f["title"], "aliases": [f["title"]], "description": f["text"] or None}
+    ctype = profile.color_types.get(f["color"])
+    if ctype:
+        fm["type"] = ctype
+    fm.update({k: v for k, v in f["fm"].items() if k not in ("title", "aliases", "tags", "created")})
+    if f.get("pdf"):
+        fm["pdf"] = f["pdf"]
+    fm["tags"] = list(dict.fromkeys(tags))
+    fm["imported_from"] = "zotero"
+    fm["created"] = f["fm"]["created"]
+    return fm
+
+
 def _write_profile_cards(request, profile, src, cite_key, anns, all_keys, warnings, emit) -> ZoteroCardsResult:
     """vault profile：主筆記 + cards/{citekey}-NNN.md。
 
@@ -1600,10 +1720,12 @@ def _write_profile_cards(request, profile, src, cite_key, anns, all_keys, warnin
     card_dir.mkdir(parents=True, exist_ok=True)
     for att, ann in anns:
         f = _card_fields(request, src, cite_key, ann, today)
+        f["label"] = f["title"]
+        f["pdf"] = attachment_name(att) if src.multi_pdf else None   # 各章頁碼可能都從 1 起
         rec = reg["cards"].get(ann["key"])
         if rec is None:
             number = card_numbers.assign(reg, ann["key"], label=f["label"], quote=f["text"], page=f["page"],
-                                         comment=f["comment"])
+                                         comment=f["comment"], pdf=f["pdf"])
             path = card_dir / f"{safe_key}-{number:03d}.md"
             new_cards.append(path.stem)
         else:
@@ -1616,11 +1738,13 @@ def _write_profile_cards(request, profile, src, cite_key, anns, all_keys, warnin
                     delivered += 1      # 已交付（複製到 vault 後移走），不重建
                 continue
             rec.update(label=f["label"], quote=f["text"], page=f["page"], comment=f["comment"])
+            if f["pdf"]:
+                rec["pdf"] = f["pdf"]
         existed = path.exists()
-        fm = {"title": f["fm"]["title"], "description": f["text"] or None}
-        fm.update({k: v for k, v in f["fm"].items() if k != "title"})
+        fm = _profile_card_fm(profile, f)
         _write_keep_eol(path, card_tpl.render(
-            frontmatter=_frontmatter(fm), quote=f["text"], comment=f["comment"], cite_key=cite_key,
+            frontmatter=_frontmatter(fm), quote=f["text"], comment=f["comment"], explanation=f["explanation"],
+            title=f["title"], cite_key=cite_key, pdf=f["pdf"],
             page=f["page"], open_link=open_pdf_link(att["key"], f["page"], ann["key"]),
             index_name=index_path.stem,
         ).strip() + "\n")
@@ -1646,7 +1770,8 @@ def _write_profile_cards(request, profile, src, cite_key, anns, all_keys, warnin
             "label": fm.get("title") or rec.get("label") or name,
             "quote": fm.get("description") or rec.get("quote") or "",
             "page": fm.get("page") or rec.get("page"),
-            "comment": rec.get("comment") or "",
+            "comment": _comment_rest(rec.get("comment") or ""),
+            "pdf": fm.get("pdf") or rec.get("pdf"),
         })
     _write_main_note(profile, index_path, src, cite_key, entries, today)
 
@@ -1656,6 +1781,8 @@ def _write_profile_cards(request, profile, src, cite_key, anns, all_keys, warnin
         card_files=card_files, created=created, updated=updated, skipped=skipped, delivered=delivered,
         new_cards=new_cards, cite_key=cite_key,
         zotero_item_key=src.item_key, title=src.title, orphans=orphans, warnings=warnings,
+        zotero_attachment_key=src.attachment_key if src.attachment_selected else None,
+        pdf_name=src.pdf_name if src.attachment_selected else None,
         profile=profile.name, staging=profile.staging, numbering_file=str(registry_file),
         open_uri=obsidian_open_uri(vault, index_path, vault_root(profile)) if vault else None,
     )

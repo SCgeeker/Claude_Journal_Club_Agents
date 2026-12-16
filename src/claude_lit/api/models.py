@@ -109,6 +109,8 @@ class SlideResult(BaseModel):
     model_used: Optional[str] = None
     preview: str = ""
     zotero_item_key: Optional[str] = None
+    zotero_attachment_key: Optional[str] = None   # 由 Zotero 書目產生時實際處理的 PDF 附件
+    pdf_name: Optional[str] = None
     zotero_note_key: Optional[str] = None  # zotero_note=True 時寫入的子筆記 key（掛在 zotero_item_key 書目下）
     zotero_note_updated: bool = False      # True = 覆寫了上次生成、未被編輯的筆記
     zotero_source_notes: List[str] = []    # 由筆記產生時使用的筆記 key
@@ -213,6 +215,8 @@ class HighlightGuideResult(BaseModel):
     erased: int = 0       # 原文定位不到而丟棄的候選數
     provider_used: str
     zotero_item_key: Optional[str] = None
+    zotero_attachment_key: Optional[str] = None   # 實際處理的 PDF 附件
+    pdf_name: Optional[str] = None
     zotero_note_key: Optional[str] = None
     zotero_note_updated: bool = False
     warnings: List[str] = []
@@ -313,6 +317,8 @@ class ZoteroCardsResult(BaseModel):
     numbering_file: Optional[str] = None  # 卡片編號紀錄檔
     cite_key: str
     zotero_item_key: str
+    zotero_attachment_key: Optional[str] = None   # 只轉該 PDF 的畫線時
+    pdf_name: Optional[str] = None
     title: str = ""
     orphans: List[str] = []  # 目錄中有、但 Zotero 已無對應標注的卡片
     warnings: List[str] = []

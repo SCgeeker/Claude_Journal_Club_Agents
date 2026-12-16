@@ -159,6 +159,34 @@ def test_open_obsidian_ignored_for_staging(tmp_path):
 
 
 @needs_node
+def test_harness_reader_sends_open_pdf(tmp_path):
+    """閱讀器中執行：傳開啟中的 PDF 附件 key，不是書目（分章節的書）"""
+    out = _harness(tmp_path, "claude-lit-cards-reader", "--fake-ok")
+    call = next(l for l in out.splitlines() if l.startswith("$ "))
+    assert '"PDF00001"' in call and '"ABCD1234"' not in call
+
+
+@needs_node
+def test_harness_chapters_each_run(tmp_path):
+    """同時選同一本書的兩個章節 PDF：摘要逐章各跑一次，以附件去重"""
+    out = _harness(tmp_path, "claude-lit-slides-note", "--fake-ok", "--select-chapters")
+    calls = [l for l in out.splitlines() if l.startswith("$ ")]
+    assert len(calls) == 2
+    assert '"--zotero" "PDF00001"' in calls[0] and '"--zotero" "PDF00002"' in calls[1]
+    out = _harness(tmp_path, "claude-lit-cards", "--fake-ok", "--select-chapters")
+    calls = [l for l in out.splitlines() if l.startswith("$ ")]
+    assert len(calls) == 1 and '"cards" "PDF00001" "PDF00002"' in calls[0]
+
+
+@needs_node
+def test_harness_stale_venv_hint(tmp_path):
+    """舊 .venv（套件化前的進入點）：提示 uv sync"""
+    out = _harness(tmp_path, "claude-lit-slides-note", "--fake-stale-venv")
+    flat = out.replace("\n", "").replace(" ", "")
+    assert "沒有收到結果" in flat and "結束碼：1" in flat and "執行uvsync" in flat
+
+
+@needs_node
 def test_harness_error_first_line(tmp_path):
     out = _harness(tmp_path, "claude-lit-cards", "--fake-error")
     lines = [l for l in out.splitlines() if l.startswith("  ")]

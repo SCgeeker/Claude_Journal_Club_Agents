@@ -120,7 +120,8 @@ class TestActLayout:
         body = main.read_text(encoding="utf-8")
         assert f"[核心主張：知覺符號可實作完整概念系統](cards/{CARD1})" in body
         assert f'- **核心**: "{ANN_TEXT}"' in body
-        assert "- **註解**: 核心主張：知覺符號可實作完整概念系統" in body
+        # 筆記第一行已是標題，清單的「註解」只列其餘部分（此筆記只有一行，故不列）
+        assert "- **註解**" not in body
         # 第四輪：保留「概念網絡圖」「Connection Gear」標題（vault 審閱腳本以此定位），內容留空
         heads = [l for l in body.splitlines() if l.startswith("# ")]
         assert heads == ["# 📚 卡片清單", "# 概念網絡圖", "# Connection Gear"]
@@ -135,27 +136,65 @@ class TestActLayout:
         assert fm["description"] == ANN_TEXT and "summary" not in fm
         assert fm["zotero_annotation"] == "ANN00001" and fm["zotero_item"] == "ABCD1234"
         assert fm["citekey"] == KEY and str(fm["page"]) == "577"
+        # 全人工卡（P2）：標題 = Zotero 筆記第一行；type 由顏色決定
+        assert fm["title"] == "核心主張：知覺符號可實作完整概念系統"
+        assert fm["type"] == "claim" and fm["imported_from"] == "zotero"
+        assert "card/untitled" not in fm["tags"]
         text = card.read_text(encoding="utf-8")
         body = text.split("---", 2)[2].strip()
-        # 第三輪 B：只有讀者的內容——畫線原文、註解（原樣，無標題）、出處連結
-        assert body.splitlines()[0] == f"> {ANN_TEXT}"
-        assert "\n\n核心主張：知覺符號可實作完整概念系統\n\n" in body
-        assert body.splitlines()[-1].startswith(f"— [[{KEY}]]，[p. 577](zotero://open-pdf/")
-        assert not [l for l in text.splitlines() if l.startswith("#")]
-        assert "Human" not in text and "🤖" not in text
+        lines = body.splitlines()
+        assert lines[0] == f"> {ANN_TEXT}"
+        assert [l for l in text.splitlines() if l.startswith("#")] == ["## 說明"]
+        # 出處行緊接引文、在「## 說明」之前；筆記只有一行（已成標題），「## 說明」真正留空
+        assert lines[1] == "" and lines[2].startswith(f"— [[{KEY}]]，[p. 577](zotero://open-pdf/")
+        assert lines[-1] == "## 說明" and body.split("## 說明", 1)[1] == ""
+        for gone in ("連結網絡", "個人筆記", "待解問題", "來源脈絡", "Human", "🤖"):
+            assert gone not in text
 
     def test_note_only_annotation_and_no_comment(self, client, tmp_path, extra_anns):
         note = _new_ann("ANN00005", text="", ann_type="note", sort="00050|000100|00050")
-        note["annotationComment"] = "第一行\n第二行"
+        note["annotationComment"] = "第一行\n第二行\n\n第三段"
         extra_anns(note)
         _act(client, tmp_path)
-        cards = {_fm(p)["zotero_annotation"]: p.read_text(encoding="utf-8")
-                 for p in (tmp_path / KEY / "cards").glob("*.md")}
-        body = cards["ANN00005"].split("---", 2)[2].strip()
-        assert body.startswith("第一行\n第二行") and ">" not in body.splitlines()[0]
-        plain = cards["ANN00002"].split("---", 2)[2].strip().splitlines()
-        assert plain[0] == "> Perceptual symbols are modal." and plain[-1].startswith("— ")
-        assert len([l for l in plain if l.strip()]) == 2       # 沒有註解就不輸出
+        cards = {_fm(p)["zotero_annotation"]: p for p in (tmp_path / KEY / "cards").glob("*.md")}
+        fm = _fm(cards["ANN00005"])
+        assert fm["title"] == "第一行" and fm["description"] is None
+        body = cards["ANN00005"].read_text(encoding="utf-8").split("---", 2)[2].strip()
+        assert body.split("\n\n", 1)[0].startswith("— ")
+        assert body.endswith("## 說明\n\n第二行\n\n第三段")
+        # 沒寫筆記：標題取畫線開頭並標 card/untitled；紅色 = finding
+        fm2 = _fm(cards["ANN00002"])
+        assert fm2["title"] == "Perceptual symbols are modal." and "card/untitled" in fm2["tags"]
+        assert fm2["type"] == "finding"
+        plain = cards["ANN00002"].read_text(encoding="utf-8").split("---", 2)[2].strip().splitlines()
+        assert plain[0] == "> Perceptual symbols are modal."
+        assert [l for l in plain if l.strip()][1:] == [plain[2], "## 說明"] and plain[2].startswith("— ")
+
+    def test_color_rules_decide_which_become_cards(self, client, tmp_path, extra_anns):
+        """P1：黃紅洋紅紫成卡；藍有筆記才成卡；綠橘灰留在 Zotero"""
+        extra_anns(_new_ann("ANNGREEN", color="#5fb236", sort="00030|000100|00050"))
+        extra_anns(_new_ann("ANNORANG", color="#f19837", sort="00031|000100|00050"))
+        extra_anns(_new_ann("ANNGRAY1", color="#aaaaaa", sort="00032|000100|00050"))
+        extra_anns(_new_ann("ANNBLUE0", color="#2ea8e5", sort="00033|000100|00050"))
+        blue = _new_ann("ANNBLUE1", color="#2ea8e5", sort="00034|000100|00050")
+        blue["annotationComment"] = "我會沿用的定義"
+        extra_anns(blue)
+        extra_anns(_new_ann("ANNMAGEN", color="#e56eee", sort="00035|000100|00050"))
+        extra_anns(_new_ann("ANNPURPL", color="#a28ae5", sort="00036|000100|00050"))
+        res = _act(client, tmp_path)
+        made = {_fm(p)["zotero_annotation"]: _fm(p) for p in (tmp_path / KEY / "cards").glob("*.md")}
+        assert set(made) == {"ANN00001", "ANN00002", "ANNBLUE1", "ANNMAGEN", "ANNPURPL"}
+        assert made["ANNBLUE1"]["type"] == "definition"
+        assert made["ANNMAGEN"]["type"] == "contrast" and made["ANNPURPL"]["type"] == "hypothesis"
+        msg = next(w for w in res.warnings if "留在 Zotero" in w)
+        assert msg.startswith("4 條") and "green 1" in msg and "blue 1" in msg
+        assert not any("Zotero 已無對應標注" in w for w in res.warnings)
+
+    def test_explicit_colors_override_rules(self, client, tmp_path, extra_anns):
+        extra_anns(_new_ann("ANNGREEN", color="#5fb236", sort="00030|000100|00050"))
+        _act(client, tmp_path, colors=["green"])
+        made = [_fm(p) for p in (tmp_path / KEY / "cards").glob("*.md")]
+        assert [m["zotero_annotation"] for m in made] == ["ANNGREEN"] and made[0]["type"] == "method"
 
     def test_rerun_appends_without_renumbering(self, client, tmp_path, extra_anns):
         res = _act(client, tmp_path)

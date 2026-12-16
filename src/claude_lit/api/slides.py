@@ -239,7 +239,7 @@ def generate_slides(
         paper = prepare_paper(extracted.text, extracted.page_map, max_chars)
         warnings += paper.warnings
         batches = paper.batches
-        topic = request.topic or zsrc.title
+        topic = request.topic or zsrc.label   # 書目有多個 PDF 時標示所用的 PDF
         content = batches[0].text if len(batches) == 1 else None
         max_content_chars = _NO_TRUNCATE
     else:
@@ -316,7 +316,12 @@ def generate_slides(
         base_name = str(Path(request.output_path).with_suffix(""))
     else:
         timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-        base_name = f"output/{_sanitize_filename(topic)}_{request.style.value}_{timestamp}"
+        stem = _sanitize_filename(topic)
+        if zsrc is not None and zsrc.multi_pdf and zsrc.pdf_name:
+            # 書目有多個 PDF：檔名保證含所用的 PDF（標題過長時先截標題）
+            stem = (_sanitize_filename(request.topic or zsrc.title, 50) + "_"
+                    + _sanitize_filename(Path(zsrc.pdf_name).stem, 30))
+        base_name = f"output/{stem}_{request.style.value}_{timestamp}"
 
     output_files = []
     fmt = request.output_format.value
@@ -335,7 +340,8 @@ def generate_slides(
 
         emit(ProgressEvent(stage="zotero", message="正在把簡報摘要存成 Zotero 筆記..."))
         note_key, note_updated = save_slides_note(
-            zotero_client, zsrc.item_key, topic, slides, provider=used_provider
+            zotero_client, zsrc.item_key, topic, slides, provider=used_provider,
+            attachment=zsrc.attachment_key, multi_pdf=zsrc.multi_pdf,
         )
     elif request.zotero_note and notes is not None:
         from .zotero import save_notes_slides_note
@@ -360,6 +366,8 @@ def generate_slides(
         model_used=request.model,
         preview=llm_output[:500],
         zotero_item_key=note_parent,
+        zotero_attachment_key=zsrc.attachment_key if zsrc else None,
+        pdf_name=zsrc.pdf_name if zsrc else None,
         zotero_note_key=note_key,
         zotero_note_updated=note_updated,
         zotero_source_notes=notes.note_keys if notes else [],

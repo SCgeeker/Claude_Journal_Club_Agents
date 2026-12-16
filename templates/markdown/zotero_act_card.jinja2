@@ -5,8 +5,10 @@
 > {{ quote | replace("\n", "\n> ") }}
 
 {% endif %}
-{% if comment %}
-{{ comment }}
+— [[{{ index_name }}]]，[{% if pdf %}{{ pdf }}{% if page %} {% endif %}{% endif %}{% if page %}p. {{ page }}{% elif not pdf %}{{ cite_key }}{% endif %}]({{ open_link }})
 
+## 說明
+{% if explanation %}
+
+{{ explanation }}
 {% endif %}
-— [[{{ index_name }}]]，[{% if page %}p. {{ page }}{% else %}{{ cite_key }}{% endif %}]({{ open_link }})

@@ -132,6 +132,10 @@ class FakeSrc:
     cite_key = "Doe-2024"
     attachments = [{"key": "PDF00001"}]
     pdf_path = Path("/nonexistent/paper.pdf")
+    attachment_key = "PDF00001"
+    pdf_name = "paper.pdf"
+    multi_pdf = False
+    label = title
 
 
 class FakeMaker:

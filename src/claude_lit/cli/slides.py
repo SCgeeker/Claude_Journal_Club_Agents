@@ -202,7 +202,7 @@ def main(argv=None):
     parser.add_argument('--pdf', type=str, help='PDF文件路徑（可選）')
     parser.add_argument('--url', type=str, help='論文或網頁 URL（arXiv、DOI、出版商頁面或部落格）')
     parser.add_argument('--zotero', type=str, metavar='ITEM',
-                        help='Zotero 書目（item key、zotero://select 連結或 citekey）；PDF 直接從 Zotero 取得')
+                        help='Zotero 書目（item key、zotero://select 連結或 citekey）或 PDF 附件的 key；書目有多個 PDF（如分章節的書）時須指定附件')
     parser.add_argument('--zotero-note', action='store_true',
                         help='存成 Zotero 子筆記：--zotero 存到該書目（簡報摘要）；--from-note 存到第一個有書目的'
                              '來源筆記所屬書目（獨立標籤，不覆寫摘要與來源筆記）')

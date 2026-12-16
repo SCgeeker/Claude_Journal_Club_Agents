@@ -11,6 +11,7 @@
 //   --select-items  筆記轉摘要：改為選取書目（測「請選取筆記」）；預設選取兩則筆記
 //   --select-annotations  筆記轉摘要：選取兩則筆記加一個 PDF 畫線（測「略過」提示）；
 //                         搭配 --select-items 時只選畫線
+//   --select-chapters  選取同一書目的兩個章節 PDF 附件（測逐章處理）
 // ITEM 預設 ABCD1234，可用環境變數 CLAUDE_LIT_ITEM 指定。
 import fs from "fs";
 import os from "os";
@@ -27,6 +28,7 @@ const actionKey = argv.find((a, i) => !a.startsWith("--") && !["--file", "--home
 const file = path.resolve(opt("--file") || path.join(repo, "output", "zotero-actions", "claude-lit-actions.yml"));
 const fakeOk = flag("--fake-ok");
 const fakeError = flag("--fake-error");
+const fakeStale = flag("--fake-stale-venv");   // 舊 .venv：進入點找不到模組、沒有 JSON
 const home = opt("--home") || os.homedir();
 const itemKey = process.env.CLAUDE_LIT_ITEM || "ABCD1234";
 
@@ -68,9 +70,11 @@ const fakeResult = notesAction
                   output_dir: "/repo/output/zotero_cards/Guest-2025a", staging: true,
                   new_cards: ["Guest-2025a-012", "Guest-2025a-013", "Guest-2025a-014", "Guest-2025a-020"],
                   warnings: ["1 個圖片標注（框選的圖）未轉成卡片"], open_uri: "obsidian://open?vault=PV&file=x.md" }] };
-const fake = fakeOk || fakeError;
+const fake = fakeOk || fakeError || fakeStale;
 
 function execCLI(cmd, args) {
+  if (fakeStale) return { out: 'File "D:\\repo\\.venv\\Scripts\\slides.exe\\__main__.py", line 4, in <module>\n'
+    + "from make_slides import main\nModuleNotFoundError: No module named 'make_slides'\n", exitCode: 1 };
   if (fake) return { out: "⏳ 進度\n" + JSON.stringify(fakeResult) + "\n", exitCode: fakeError ? 1 : 0 };
   try {
     return { out: execFileSync(cmd, args, { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }), exitCode: 0 };
@@ -103,7 +107,7 @@ const Zotero = {
   isWin: process.platform === "win32",
   debug: () => {},
   Libraries: { userLibraryID: 1 },
-  Items: { get: () => regular },
+  Items: { get: (id) => (id === 7 ? regular : id === 8 ? attachment : regular) },
   getMainWindow: () => ({}),
   Utilities: { Internal: { subprocess: async () => { throw new Error("harness：不應走到備援"); } } },
   ProgressWindow: class {
@@ -122,7 +126,10 @@ const IOUtils = { exists: async (p) => fs.existsSync(p) };
 
 const regular = { key: itemKey, parentID: null, libraryID: 1, isRegularItem: () => true,
                   getField: () => "一篇標題很長很長的測試論文：用來確認彈窗第一行不會超出螢幕寬度" };
-const attachment = { key: "PDF00001", parentID: 7, libraryID: 1, isRegularItem: () => false };
+const pdf = (key, filename) => ({ key, parentID: 7, libraryID: 1, isRegularItem: () => false,
+                                  isPDFAttachment: () => true, attachmentFilename: filename,
+                                  getField: () => "Full Text PDF" });
+const attachment = pdf("PDF00001", "Book 1.pdf");
 const note = (key, title) => ({ key, parentID: 7, libraryID: 1, isRegularItem: () => false, isNote: () => true,
                                 getNoteTitle: () => title, getField: () => title });
 const annotation = { key: "ANNO0001", parentID: 8, libraryID: 1, isRegularItem: () => false,
@@ -131,7 +138,8 @@ const withAnnos = flag("--select-annotations");
 const items = reader ? undefined
   : notesAction && withAnnos && flag("--select-items") ? [annotation]
   : selectNotes ? [note("NOTE0001", "我的閱讀筆記"), note("NOTE0002", "簡報摘要"), ...(withAnnos ? [annotation] : [])]
-  : [regular, attachment];
+  : flag("--select-chapters") ? [attachment, pdf("PDF00002", "Book 2.pdf"), attachment]
+  : [regular];
 const item = reader ? attachment : undefined;
 
 const fn = new Function("items", "item", "require", "ChromeUtils", "PathUtils", "IOUtils",

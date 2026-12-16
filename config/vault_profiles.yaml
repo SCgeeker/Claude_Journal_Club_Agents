@@ -10,8 +10,26 @@
 #
 # default 保留舊行為（卡片與 {citekey}-index.md 同層），不需設定。
 
+# 畫線顏色規則（2026-12-14 定案；與畫線候選 highlight_guide_template 的七類相同）：
+#   黃 claim、紅 finding、洋紅 contrast、紫 hypothesis 成卡；藍 definition 有寫 Zotero 筆記才成卡；
+#   綠 method、橘 limitation 留在 Zotero；灰保留、不成卡。--colors 指定時以 --colors 為準。
+# 卡片全人工：title = Zotero 筆記第一行（沒寫筆記時取畫線開頭並加 card/untitled 標籤）、
+# description = 畫線原文、type = 顏色類型、「## 說明」= 筆記第一行以外的部分（可空）。
+color_rules: &color_rules
+  card_colors: [yellow, red, magenta, purple]
+  comment_colors: [blue]
+  color_types:
+    yellow: claim
+    red: finding
+    magenta: contrast
+    purple: hypothesis
+    blue: definition
+    green: method
+    orange: limitation
+
 profiles:
   staging:
+    <<: *color_rules
     # 右鍵動作「轉成卡片」的預設：輸出到專案 output/（ACT 格式），由人把新卡複製到 vault；不需設定 vault 路徑
     base_dir: "output/zotero_cards"
     staging: true
@@ -28,6 +46,7 @@ profiles:
       imported_from: zotero
 
   act:
+    <<: *color_rules
     # ProgramVerse / ACT 結構：ACT/0️⃣Annotation/{citekey}/{citekey}.md + cards/
     base_dir: "${PROGRAMVERSE_DIR}/ACT/0️⃣Annotation"
     vault: "${PROGRAMVERSE_VAULT:-}"         # Obsidian vault 名稱；有值時結果附 obsidian:// 連結
@@ -48,6 +67,7 @@ profiles:
 
   ideaverse:
     # IdeaVerse 只取論文卡當材料；先落在 +/ 暫存區，由人移到 raw 資料夾
+    <<: *color_rules
     base_dir: "${IDEAVERSE_DIR}/+"
     vault: "${IDEAVERSE_VAULT:-}"
     vault_root: "${IDEAVERSE_DIR:-}"
